@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
 
 import { environmentPresentations, environmentSummaries } from "../state/presentation";
+import { environmentProjects } from "../state/projects";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { hasUnseenCompletion, resolveSidebarThreadStatus } from "./Sidebar.logic";
@@ -106,7 +107,12 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
         seen.add(item.threadId);
         return true;
       });
-    const payload = { items, liveEnvironmentIds: [...liveEnvironments] };
+    const payload = {
+      items,
+      liveEnvironmentIds: [...liveEnvironments],
+      projects: projectList(),
+      agents: agentList(),
+    };
     const serialized = JSON.stringify(payload);
     if (serialized === lastSent) return;
     lastSent = serialized;
@@ -135,6 +141,46 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       }));
   };
 
+  /** Projects for the dock's "+" menu: pinned first, then the most recently changed. */
+  const liveProjects = () =>
+    registry
+      .get(environmentProjects.projectsAtom)
+      .filter((project) => !project.isScratch && !project.archivedAt);
+  let projectTitles = new Map<string, string>();
+  const refreshProjectTitles = () => {
+    projectTitles = new Map(liveProjects().map((p) => [`${p.environmentId}/${p.id}`, p.title]));
+  };
+  const projectList = () => {
+    const projects = liveProjects();
+    return [...projects]
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)) ||
+          String(b.updatedAt).localeCompare(String(a.updatedAt)),
+      )
+      .slice(0, 60)
+      .map((p) => ({
+        environmentId: p.environmentId,
+        projectId: p.id,
+        title: p.title,
+        pinned: Boolean(p.pinnedAt),
+      }));
+  };
+  const agentList = () =>
+    [...registry.get(environmentPresentations.providersByEnvironmentAtom)].flatMap(
+      ([environmentId, providers]) =>
+        providers
+          .filter(
+            (provider) => provider.enabled && provider.installed && provider.models.length > 0,
+          )
+          .map((provider) => ({
+            environmentId,
+            instanceId: String(provider.instanceId),
+            name: provider.displayName ?? String(provider.instanceId),
+            agent: classifyAgent(provider.instanceId, null).agent,
+          })),
+    );
+
   const collect = (environmentId: EnvironmentId) => {
     const shell = registry.get(environmentShell.stateValueAtom(environmentId));
     if (shell.status !== "live" || Option.isNone(shell.snapshot)) {
@@ -149,6 +195,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     liveEnvironments.add(environmentId);
+    refreshProjectTitles();
     const items: Array<DesktopDockItem> = [];
     for (const raw of shell.snapshot.value.threads) {
       // Archived and settled threads leave the strip.
@@ -174,11 +221,15 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       if (status === null) continue;
       const agent = classifyAgent(thread.providerInstanceId, thread.modelSelection);
       const usage = usageOf(environmentId, thread.providerInstanceId);
+      const project = projectTitles.get(`${environmentId}/${String(thread.projectId ?? "")}`);
       items.push({
         environmentId,
         threadId: raw.id,
         title: thread.title,
         status,
+        ...(project === undefined
+          ? {}
+          : { projectId: String(thread.projectId), projectTitle: project }),
         ...agent,
         ...(usage.length > 0 ? { usage } : {}),
       });
@@ -220,6 +271,10 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
   const stopEnvironments = registry.subscribe(environmentSummaries.environmentIdsAtom, sync, {
     immediate: true,
   });
+  // Renamed or new projects change both item labels and the "+" menu.
+  const stopProjects = registry.subscribe(environmentProjects.projectsAtom, () => {
+    for (const environmentId of watched.keys()) collect(environmentId);
+  });
   const stopKept = dock.onKept((keys) => {
     kept = new Set(keys);
     for (const environmentId of watched.keys()) collect(environmentId);
@@ -233,6 +288,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
 
   return () => {
     stopEnvironments();
+    stopProjects();
     stopKept();
     stopOpen();
     for (const stop of watched.values()) stop();

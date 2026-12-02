@@ -37,6 +37,13 @@ const html = String.raw`<!doctype html>
       .failed { color: #ef5b5b; }
       .done { color: #3fb97a; }
       .count { color: #9a9aa2; font-size: 12px; }
+      .lhead { display: flex; justify-content: space-between; align-items: center; height: 22px; padding: 0 6px; color: #8d8d96; font-size: 11px; letter-spacing: .04em; }
+      .lhead button { border: 0; background: none; color: #c9c9cf; font-size: 16px; cursor: pointer; padding: 0 4px; }
+      .lhead button:hover { color: #fff; }
+      .limits { border-top: 1px solid #2a2a30; margin-top: 4px; padding: 6px 6px 0; }
+      .limits div { display: flex; gap: 10px; align-items: baseline; height: 22px; font-size: 12px; color: #c9c9cf; }
+      .limits b { color: #f2f2f3; font-weight: 600; min-width: 60px; }
+      .limits .mid { color: #f0a531; } .limits .low { color: #ef5b5b; }
       .list .line { height: 40px; padding: 0 6px; border-radius: 10px; }
       .list .line:hover { background: #1c1c1f; }
       .list .title { color: #9a9aa2; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
@@ -75,6 +82,8 @@ const html = String.raw`<!doctype html>
       let finished = null;
       let finishedTimer = 0;
       let hovering = false;
+      // A click on the drop keeps the list open until it is closed or a conversation opens.
+      let pinned = false;
       let hitInside = false;
       let mode = "drop";
 
@@ -87,11 +96,11 @@ const html = String.raw`<!doctype html>
       const lineFor = (item, withTitle, statusText) => {
         const line = document.createElement("div");
         line.className = "line";
-        line.append(agentIcon(item.agent, item.status, true));
+        line.append(agentIcon(item.agent, item.status, true, item.look));
         const msg = document.createElement("div");
         msg.className = "msg";
         const name = document.createElement("b");
-        name.textContent = item.agentName;
+        name.textContent = item.name || item.agentName;
         const state = document.createElement("span");
         state.className = statusText ? "done" : tone(item.status);
         state.textContent = " " + (statusText || LABELS[item.status] || "");
@@ -99,13 +108,16 @@ const html = String.raw`<!doctype html>
         if (withTitle) {
           const title = document.createElement("div");
           title.className = "title";
-          title.textContent = item.title || "Bez tytułu";
+          title.textContent = (item.name ? item.title : "") || item.title || "Bez tytułu";
+          if (item.projectTitle) title.textContent += " · " + item.projectTitle;
           msg.append(title);
         }
         line.append(msg);
-        line.addEventListener("click", () =>
-          window.t3Notch.activate({ environmentId: item.environmentId, threadId: item.threadId }),
-        );
+        line.addEventListener("click", (event) => {
+          event.stopPropagation();
+          pinned = false;
+          window.t3Notch.activate({ environmentId: item.environmentId, threadId: item.threadId });
+        });
         return line;
       };
 
@@ -147,7 +159,7 @@ const html = String.raw`<!doctype html>
 
       const layout = () => {
         const head = headline();
-        const nextMode = hovering && items.length > 0 ? "list" : head ? "line" : "drop";
+        const nextMode = (hovering || pinned) && items.length > 0 ? "list" : head ? "line" : "drop";
         mode = nextMode;
         content.replaceChildren();
         let width = 46;
@@ -169,10 +181,52 @@ const html = String.raw`<!doctype html>
         } else if (mode === "list") {
           const list = document.createElement("div");
           list.className = "list";
+          const header = document.createElement("div");
+          header.className = "lhead";
+          const caption = document.createElement("span");
+          caption.textContent = "Rozmowy · " + items.length;
+          header.append(caption);
+          if (pinned) {
+            const close = document.createElement("button");
+            close.type = "button";
+            close.textContent = "×";
+            close.setAttribute("aria-label", "Zamknij listę");
+            close.addEventListener("click", (event) => {
+              event.stopPropagation();
+              pinned = false;
+              layout();
+            });
+            header.append(close);
+          }
+          list.append(header);
           for (const item of items) list.append(lineFor(item, true, null));
+          // Usage left per provider, from the windows the conversations report.
+          const limits = new Map();
+          for (const item of items) {
+            if (!item.usage || !item.usage.length || limits.has(item.agentName)) continue;
+            limits.set(item.agentName, item.usage);
+          }
+          if (limits.size) {
+            const section = document.createElement("div");
+            section.className = "limits";
+            for (const [agentName, usage] of limits) {
+              const row = document.createElement("div");
+              const name = document.createElement("b");
+              name.textContent = agentName;
+              row.append(name);
+              for (const window of usage) {
+                const part = document.createElement("span");
+                part.className = window.remaining < 20 ? "low" : window.remaining < 50 ? "mid" : "";
+                part.textContent = (window.kind === "session" ? "5 godz." : window.kind === "weekly" ? "tydzień" : window.label) + " " + Math.round(window.remaining) + "%";
+                row.append(part);
+              }
+              section.append(row);
+            }
+            list.append(section);
+          }
           content.append(list);
-          width = 360;
-          height = 12 + items.length * 40;
+          width = 380;
+          height = 12 + 26 + items.length * 40 + (limits.size ? 10 + limits.size * 22 : 0);
         }
         content.style.opacity = "0";
         requestAnimationFrame(() => {
@@ -202,6 +256,11 @@ const html = String.raw`<!doctype html>
           hovering = false;
           layout();
         }
+      });
+      document.addEventListener("click", (event) => {
+        if (!isInside(event.clientX, event.clientY) || items.length === 0) return;
+        pinned = !pinned;
+        layout();
       });
       document.addEventListener("mouseleave", () => {
         if (hitInside) window.t3Notch.hit(false);

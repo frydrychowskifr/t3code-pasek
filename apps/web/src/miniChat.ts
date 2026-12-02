@@ -1,6 +1,14 @@
 /** Desktop dock (local addition): the dock's chat window runs this app in a compact mode. */
 import type { AnyRouter } from "@tanstack/react-router";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type {
+  DesktopDockNewChat,
+  EnvironmentId,
+  ModelSelection,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+
+import { useComposerDraftStore } from "./composerDraftStore";
 
 import { createNewThreadHandler } from "./hooks/useHandleNewThread";
 import { createScratchProjectActions } from "./hooks/useScratchProject";
@@ -67,26 +75,54 @@ export function startMiniChatNavigation(router: AnyRouter): () => void {
     registry: appAtomRegistry,
     handleNewThread: createNewThreadHandler(router),
   });
-  const startNew = () => {
-    const environmentId = scratch.scratchEnvironmentId(null);
-    if (environmentId !== null) void scratch.startScratchThread(environmentId);
+  const handleNewThread = createNewThreadHandler(router);
+  /** In the chosen project, with the chosen agent's default model; otherwise without a project. */
+  const startIn = async (target: DesktopDockNewChat | null) => {
+    if (target === null) {
+      const environmentId = scratch.scratchEnvironmentId(null);
+      if (environmentId !== null) void scratch.startScratchThread(environmentId);
+      return;
+    }
+    const created = await handleNewThread({
+      environmentId: target.environmentId as EnvironmentId,
+      projectId: target.projectId as ProjectId,
+    });
+    if (created === null || target.instanceId === undefined) return;
+    const providers =
+      appAtomRegistry
+        .get(environmentPresentations.providersByEnvironmentAtom)
+        .get(target.environmentId as EnvironmentId) ?? [];
+    const provider = providers.find((candidate) => candidate.instanceId === target.instanceId);
+    const model = provider?.models.find((candidate) => candidate.isDefault) ?? provider?.models[0];
+    if (provider === undefined || model === undefined) return;
+    useComposerDraftStore
+      .getState()
+      .setModelSelection(
+        created.draftId,
+        { instanceId: provider.instanceId, model: model.slug } as ModelSelection,
+        { explicit: true },
+      );
   };
-  // Opened for a new chat: start one as soon as the primary environment is known.
+  // The dock says what to open once the window has loaded; wait for the environments first.
+  let pending: { target: DesktopDockNewChat | null } | null = null;
+  const flush = () => {
+    if (pending === null || appAtomRegistry.get(primaryEnvironmentIdAtom) === null) return;
+    const { target } = pending;
+    pending = null;
+    void startIn(target);
+  };
+  const stopReady = appAtomRegistry.subscribe(primaryEnvironmentIdAtom, flush);
+  const startNew = (target: DesktopDockNewChat | null) => {
+    pending = { target };
+    flush();
+  };
+  // An older desktop host never says; a blank window still starts a chat without a project.
   let stopInitial = () => {};
   if (window.location.hash === "#/" || window.location.hash === "") {
-    let started = false;
-    stopInitial = appAtomRegistry.subscribe(
-      primaryEnvironmentIdAtom,
-      (environmentId) => {
-        if (started || environmentId === null) return;
-        started = true;
-        queueMicrotask(() => {
-          stopInitial();
-          startNew();
-        });
-      },
-      { immediate: true },
-    );
+    const timer = setTimeout(() => {
+      if (pending === null) startNew(null);
+    }, 4000);
+    stopInitial = () => clearTimeout(timer);
   }
   const stopThread = dock.onOpenThread(({ environmentId, threadId }) => {
     void router.navigate({
@@ -94,8 +130,12 @@ export function startMiniChatNavigation(router: AnyRouter): () => void {
       params: { environmentId: environmentId as EnvironmentId, threadId: threadId as ThreadId },
     });
   });
-  const stopNew = dock.onOpenNew(startNew);
+  const stopNew = dock.onOpenNew((target) => {
+    stopInitial();
+    startNew(target);
+  });
   return () => {
+    stopReady();
     stopInitial();
     stopThread();
     stopNew();

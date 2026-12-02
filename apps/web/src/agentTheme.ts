@@ -67,6 +67,7 @@ export function startAgentTheme(
   if (!dock?.onLooks) return () => {};
   const root = document.documentElement;
   let colors: Record<string, string> = {};
+  let threadColors: Record<string, string> = {};
   let themeMain = true;
   let watchedEnvironment: EnvironmentId | null = null;
   let stopShell = () => {};
@@ -83,11 +84,14 @@ export function startAgentTheme(
     }
     const enabled = chatWindow || themeMain;
     const agent = enabled && target !== null ? agentOfThread(registry, target) : null;
-    applyColor(root, agent === null ? null : (colors[agent] ?? colors.other ?? null));
+    const own =
+      target === null ? undefined : threadColors[`${target.environmentId}/${target.threadId}`];
+    applyColor(root, agent === null ? null : (own ?? colors[agent] ?? colors.other ?? null));
   };
 
   const stopLooks = dock.onLooks((looks) => {
     colors = looks.colors;
+    threadColors = looks.threadColors;
     themeMain = looks.themeMain;
     update();
   });

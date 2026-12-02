@@ -1117,6 +1117,9 @@ export interface DesktopDockItem {
   /** Which agent runs the thread, for its dock icon: claude, codex, hermes, gemini, cursor, other. */
   readonly agent: string;
   readonly agentName: string;
+  /** The thread's project, for a per-project look and the new-chat menu. */
+  readonly projectId?: string;
+  readonly projectTitle?: string;
   /** The provider's usage windows (5-hour, weekly), as a percentage still left. */
   readonly usage?: ReadonlyArray<{
     readonly kind: string;
@@ -1137,6 +1140,26 @@ export interface DesktopDockItem {
     | "idle";
 }
 
+export interface DesktopDockProject {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly pinned: boolean;
+}
+
+export interface DesktopDockAgent {
+  readonly environmentId: string;
+  readonly instanceId: string;
+  readonly name: string;
+  readonly agent: string;
+}
+
+export interface DesktopDockNewChat {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly instanceId?: string;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1153,13 +1176,17 @@ export interface DesktopBridge {
     publish: (state: {
       items: ReadonlyArray<DesktopDockItem>;
       liveEnvironmentIds: ReadonlyArray<string>;
+      /** Projects and agents offered by the dock's "+" menu. */
+      projects?: ReadonlyArray<DesktopDockProject>;
+      agents?: ReadonlyArray<DesktopDockAgent>;
     }) => Promise<void>;
     /** Conversations kept on the dock (`environmentId/threadId`), pushed by the desktop host. */
     onKept: (listener: (keys: ReadonlyArray<string>) => void) => () => void;
     onOpenThread: (
       listener: (target: { environmentId: string; threadId: string }) => void,
     ) => () => void;
-    onOpenNew: (listener: () => void) => () => void;
+    /** A new chat: in a project and with an agent, or `null` for one without a project. */
+    onOpenNew: (listener: (target: DesktopDockNewChat | null) => void) => () => void;
     /** True in the dock's chat window: a compact copy of the app without the sidebar. */
     isMiniChat: boolean;
     miniChatControl: (
@@ -1169,7 +1196,12 @@ export interface DesktopBridge {
     onMiniChatShown: (listener: () => void) => () => void;
     /** Each agent's colour as set on the strip, and whether the main window wears it too. */
     onLooks: (
-      listener: (looks: { colors: Record<string, string>; themeMain: boolean }) => void,
+      listener: (looks: {
+        colors: Record<string, string>;
+        /** Per conversation (`environmentId/threadId`), set on the strip; wins over `colors`. */
+        threadColors: Record<string, string>;
+        themeMain: boolean;
+      }) => void,
     ) => () => void;
     /** Which agent the chat window talks to, so it can wear that agent's colours. */
     onMiniChatTheme: (

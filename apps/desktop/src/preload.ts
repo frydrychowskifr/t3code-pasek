@@ -150,7 +150,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
     },
     onOpenNew: (listener) => {
-      const handler = () => listener();
+      const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
+        const t = (typeof target === "object" && target !== null ? target : {}) as Record<
+          string,
+          unknown
+        >;
+        if (typeof t.environmentId !== "string" || typeof t.projectId !== "string") {
+          listener(null);
+          return;
+        }
+        listener({
+          environmentId: t.environmentId,
+          projectId: t.projectId,
+          ...(typeof t.instanceId === "string" ? { instanceId: t.instanceId } : {}),
+        });
+      };
       ipcRenderer.on(IpcChannels.DOCK_OPEN_NEW_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_OPEN_NEW_CHANNEL, handler);
     },
@@ -165,14 +179,26 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     onLooks: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
         if (typeof payload !== "object" || payload === null) return;
-        const { looks, themeMain } = payload as { looks?: unknown; themeMain?: unknown };
+        const { looks, themeMain, threadColors } = payload as {
+          looks?: unknown;
+          themeMain?: unknown;
+          threadColors?: unknown;
+        };
         if (typeof looks !== "object" || looks === null) return;
+        const isColor = (v: unknown): v is string =>
+          typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
         const colors: Record<string, string> = {};
         for (const [agent, look] of Object.entries(looks as Record<string, unknown>)) {
           const color = (look as { color?: unknown } | null)?.color;
-          if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) colors[agent] = color;
+          if (isColor(color)) colors[agent] = color;
         }
-        listener({ colors, themeMain: themeMain !== false });
+        const perThread: Record<string, string> = {};
+        if (typeof threadColors === "object" && threadColors !== null) {
+          for (const [key, color] of Object.entries(threadColors as Record<string, unknown>)) {
+            if (isColor(color)) perThread[key] = color;
+          }
+        }
+        listener({ colors, threadColors: perThread, themeMain: themeMain !== false });
       };
       ipcRenderer.on(IpcChannels.DOCK_LOOKS_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_LOOKS_CHANNEL, handler);

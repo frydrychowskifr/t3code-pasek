@@ -191,7 +191,7 @@ const html = String.raw`<!doctype html>
           label.style.display = "none";
           return;
         }
-        label.querySelector(".t").textContent = item.title || "Bez tytułu";
+        label.querySelector(".t").textContent = item.name || item.title || "Bez tytułu";
         label.querySelector(".s").textContent = item.agentName + " · " + (LABELS[item.status] || "");
         const usage = label.querySelector(".u");
         usage.replaceChildren();
@@ -287,7 +287,7 @@ const html = String.raw`<!doctype html>
           const slot = document.createElement("div");
           slot.className = "slot" + (keyOf(item) === state.selected ? " selected" : "");
           slot.setAttribute("aria-label", item.title + ", " + (LABELS[item.status] || ""));
-          slot.append(agentIcon(item.agent, item.status, false));
+          slot.append(agentIcon(item.agent, item.status, false, item.look));
           const ring = usageRing(item);
           if (ring) slot.append(ring);
           const close = document.createElement("div");

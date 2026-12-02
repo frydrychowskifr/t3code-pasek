@@ -62,9 +62,9 @@ export const AGENT_ICON_SCRIPT = String.raw`
     const light = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
     return light > 150 ? "#151515" : "#ffffff";
   };
-  const agentIcon = (agent, status, small) => {
+  const agentIcon = (agent, status, small, own) => {
     const icon = document.createElement("div");
-    const look = LOOKS[agent] || LOOKS.other || DEFAULT_LOOKS.other;
+    const look = own || LOOKS[agent] || LOOKS.other || DEFAULT_LOOKS.other;
     icon.className =
       "agent f-" + look.face + " s-" + look.shape + " st-" + status + (small ? " sm" : "");
     icon.style.setProperty("--c", look.color);

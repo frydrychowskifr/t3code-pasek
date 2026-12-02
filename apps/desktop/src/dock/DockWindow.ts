@@ -67,6 +67,8 @@ const DockItem = Schema.Struct({
   title: Schema.String.check(Schema.isMaxLength(2_000)),
   agent: Schema.String.check(Schema.isMaxLength(32)),
   agentName: Schema.String.check(Schema.isMaxLength(64)),
+  projectId: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  projectTitle: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
   usage: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -94,7 +96,31 @@ type DockItem = typeof DockItem.Type;
 const DockPublish = Schema.Struct({
   items: Schema.Array(DockItem),
   liveEnvironmentIds: Schema.Array(Schema.String.check(Schema.isMaxLength(256))),
+  projects: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: Schema.String.check(Schema.isMaxLength(256)),
+        projectId: Schema.String.check(Schema.isMaxLength(256)),
+        title: Schema.String.check(Schema.isMaxLength(500)),
+        pinned: Schema.Boolean,
+      }),
+    ),
+  ),
+  agents: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: Schema.String.check(Schema.isMaxLength(256)),
+        instanceId: Schema.String.check(Schema.isMaxLength(256)),
+        name: Schema.String.check(Schema.isMaxLength(200)),
+        agent: Schema.String.check(Schema.isMaxLength(32)),
+      }),
+    ),
+  ),
 });
+type DockProject = { environmentId: string; projectId: string; title: string; pinned: boolean };
+type DockAgent = { environmentId: string; instanceId: string; name: string; agent: string };
+/** A conversation's or a project's own look; missing fields fall back to the agent's. */
+type OwnLook = { -readonly [K in keyof AgentLook]?: AgentLook[K] } & { name?: string };
 type Target = { readonly environmentId: string; readonly threadId: string };
 
 type MotionMode = "always" | "ac" | "never";
@@ -112,6 +138,9 @@ interface DockSettings {
   looks: Record<string, AgentLook>;
   /** Wear the agent's colours in the main window too, not only in the chat window. */
   themeMain: boolean;
+  /** Per conversation (`environmentId/threadId`) and per project (`environmentId/projectId`). */
+  threadLooks: Record<string, OwnLook>;
+  projectLooks: Record<string, OwnLook>;
   /** Conversations on the strip, `environmentId/threadId`, oldest first. */
   kept: Array<string>;
 }
@@ -124,6 +153,8 @@ const DEFAULT_SETTINGS: DockSettings = {
   chatHeight: 600,
   clip: false,
   looks: { ...DEFAULT_AGENT_LOOKS },
+  threadLooks: {},
+  projectLooks: {},
   themeMain: true,
   kept: [],
 };
@@ -156,6 +187,8 @@ const loadSettings = (): DockSettings => {
       clip: raw.clip === true,
       looks: resolveAgentLooks(raw.looks),
       themeMain: raw.themeMain !== false,
+      threadLooks: ownLooks(raw.threadLooks),
+      projectLooks: ownLooks(raw.projectLooks),
       kept: Array.isArray(raw.kept)
         ? raw.kept.filter((key): key is string => typeof key === "string").slice(-MAX_KEPT)
         : [],
@@ -163,6 +196,24 @@ const loadSettings = (): DockSettings => {
   } catch {
     return { ...DEFAULT_SETTINGS, looks: { ...DEFAULT_AGENT_LOOKS }, kept: [] };
   }
+};
+
+/** Stored own looks, each field checked; unknown values are dropped. */
+const ownLooks = (raw: unknown): Record<string, OwnLook> => {
+  const out: Record<string, OwnLook> = {};
+  if (typeof raw !== "object" || raw === null) return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>).slice(0, 500)) {
+    if (typeof value !== "object" || value === null) continue;
+    const v = value as Record<string, unknown>;
+    const look: OwnLook = {};
+    if (typeof v.color === "string" && AGENT_PALETTE.some((o) => o.value === v.color))
+      look.color = v.color;
+    if (AGENT_FACES.some((o) => o.value === v.face)) look.face = v.face as AgentLook["face"];
+    if (AGENT_SHAPES.some((o) => o.value === v.shape)) look.shape = v.shape as AgentLook["shape"];
+    if (typeof v.name === "string" && v.name.trim()) look.name = v.name.trim().slice(0, 60);
+    if (Object.keys(look).length > 0) out[key.slice(0, 600)] = look;
+  }
+  return out;
 };
 
 const keyOf = (target: Target) => `${target.environmentId}/${target.threadId}`;
@@ -213,6 +264,8 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
 
   /** Latest status of every thread the publisher reported, by key. */
   let reported = new Map<string, DockItem>();
+  let projects: ReadonlyArray<DockProject> = [];
+  let agents: ReadonlyArray<DockAgent> = [];
   let shown: ReadonlyArray<DockItem> = [];
   let selected: string | null = null;
   let chatTarget: string | null = null;
@@ -331,7 +384,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
         };
       }
       dock.webContents.send(DOCK_ITEMS_CHANNEL, {
-        items: shown,
+        items: shown.map(withLook),
         selected,
         chat: chatGeometry,
         motion: on,
@@ -340,7 +393,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     }
     if (alive(notch) && notchLoaded) {
       notch.webContents.send(NOTCH_ITEMS_CHANNEL, {
-        items: shown,
+        items: shown.map(withLook),
         motion: on,
         looks: settings.looks,
       });
@@ -351,8 +404,32 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   };
 
   /** The main window and the chat window colour themselves from these. */
+  const projectKey = (item: DockItem) =>
+    item.projectId === undefined ? null : `${item.environmentId}/${item.projectId}`;
+  /** Conversation over project over agent. */
+  const lookOf = (item: DockItem): AgentLook => {
+    const agent = settings.looks[lookKey(item.agent)] ?? DEFAULT_AGENT_LOOKS.other!;
+    const project = projectKey(item);
+    const { name: _p, ...fromProject } =
+      project === null ? {} : (settings.projectLooks[project] ?? {});
+    const { name: _t, ...fromThread } = settings.threadLooks[keyOf(item)] ?? {};
+    return { ...agent, ...fromProject, ...fromThread };
+  };
+  const withLook = (item: DockItem) => ({
+    ...item,
+    look: lookOf(item),
+    ...(settings.threadLooks[keyOf(item)]?.name
+      ? { name: settings.threadLooks[keyOf(item)]!.name }
+      : {}),
+  });
   const sendLooks = () => {
-    const payload = { looks: settings.looks, themeMain: settings.themeMain };
+    const threadColors: Record<string, string> = {};
+    for (const [key, item] of reported) {
+      const own =
+        settings.threadLooks[key]?.color ?? settings.projectLooks[projectKey(item) ?? ""]?.color;
+      if (own) threadColors[key] = own;
+    }
+    const payload = { looks: settings.looks, themeMain: settings.themeMain, threadColors };
     const targets = [publisherId === null ? null : Electron.webContents.fromId(publisherId)];
     if (alive(chat) && chatLoaded) targets.push(chat.webContents);
     for (const target of targets) target?.send(DOCK_LOOKS_CHANNEL, payload);
@@ -376,6 +453,95 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     }
     return Electron.nativeImage.createFromBitmap(pixels, { width: size, height: size });
   };
+  const ownLookMenu = (
+    label: string,
+    current: AgentLook,
+    set: (change: OwnLook | null) => void,
+  ): Electron.MenuItemConstructorOptions => ({
+    label,
+    submenu: [
+      {
+        label: "Kolor",
+        submenu: AGENT_PALETTE.map((option) => ({
+          label: option.label,
+          type: "radio" as const,
+          icon: swatch(option.value),
+          checked: current.color === option.value,
+          click: () => set({ color: option.value }),
+        })),
+      },
+      {
+        label: "Twarz",
+        submenu: AGENT_FACES.map((option) => ({
+          label: option.label,
+          type: "radio" as const,
+          checked: current.face === option.value,
+          click: () => set({ face: option.value }),
+        })),
+      },
+      {
+        label: "Kształt",
+        submenu: AGENT_SHAPES.map((option) => ({
+          label: option.label,
+          type: "radio" as const,
+          checked: current.shape === option.value,
+          click: () => set({ shape: option.value }),
+        })),
+      },
+      { type: "separator" },
+      { label: "Przywróć wygląd agenta", click: () => set(null) },
+    ],
+  });
+  const changeOwn = (
+    store: "threadLooks" | "projectLooks",
+    key: string,
+    change: OwnLook | null,
+  ) => {
+    const next = { ...settings[store] };
+    if (change === null) delete next[key];
+    else next[key] = { ...next[key], ...change };
+    settings[store] = next;
+    saveSettings();
+    sendLooks();
+    broadcast();
+  };
+  /** A small window with one text field; resolves with the text, or null when closed. */
+  const askName = (title: string, value: string) =>
+    new Promise<string | null>((resolve) => {
+      const page = `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><title>${title}</title>
+<style>body{margin:0;padding:16px;background:#1b1b1f;color:#eee;font:14px 'Segoe UI',system-ui,sans-serif}input{width:100%;box-sizing:border-box;font:inherit;padding:8px 10px;border-radius:6px;border:1px solid #4a4a52;background:#26262b;color:#fff}p{margin:8px 0 0;color:#9a9aa2;font-size:12px}</style></head>
+<body><input id="v" maxlength="60" autofocus><p>Enter: zapisz. Esc: anuluj. Puste pole przywraca tytuł rozmowy.</p>
+<script>const v=document.getElementById('v');v.value=${JSON.stringify(value)};v.select();
+document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:'+encodeURIComponent(v.value)}if(e.key==='Escape'){location.hash='anuluj'}});</script></body></html>`;
+      const window = new Electron.BrowserWindow({
+        width: 420,
+        height: 140,
+        title,
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        alwaysOnTop: true,
+        autoHideMenuBar: true,
+        backgroundColor: "#1b1b1f",
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      window.setMenu(null);
+      let done = false;
+      const finish = (result: string | null) => {
+        if (done) return;
+        done = true;
+        resolve(result);
+        if (!window.isDestroyed()) window.close();
+      };
+      window.webContents.on("did-navigate-in-page", (_event, url) => {
+        const hash = new URL(url).hash.slice(1);
+        if (hash.startsWith("ok:")) finish(decodeURIComponent(hash.slice(3)));
+        else if (hash === "anuluj") finish(null);
+      });
+      window.on("closed", () => finish(null));
+      void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
+    });
+
   const lookMenu = (agent: string, agentName: string): Electron.MenuItemConstructorOptions => {
     const look = settings.looks[agent] ?? DEFAULT_AGENT_LOOKS.other!;
     return {
@@ -607,6 +773,9 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       chatLoaded = true;
       sentTheme = "";
       window.webContents.send(DOCK_CHAT_PINNED_CHANNEL, pinned);
+      if (chatTarget === null && targetFromUrl(window.webContents.getURL()) === null) {
+        window.webContents.send(DOCK_OPEN_NEW_CHANNEL, pendingNew);
+      }
       sendTheme();
       sendLooks();
     });
@@ -626,6 +795,13 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     void window.loadURL(chatUrl(target)).catch(() => undefined);
   };
 
+  /** What the next blank chat window should start: a project chat, or null for one without. */
+  let pendingNew: { environmentId: string; projectId: string; instanceId?: string } | null = null;
+  const openNewChat = (target: typeof pendingNew) => {
+    pendingNew = target;
+    openChat(null);
+  };
+
   const openChat = (target: Target | null) => {
     if (target !== null && chatVisible() && chatTarget === keyOf(target)) {
       hideChat();
@@ -640,7 +816,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       return;
     }
     if (!chatLoaded) void chat.loadURL(chatUrl(target)).catch(() => undefined);
-    else if (target === null) chat.webContents.send(DOCK_OPEN_NEW_CHANNEL);
+    else if (target === null) chat.webContents.send(DOCK_OPEN_NEW_CHANNEL, pendingNew);
     else chat.webContents.send(DOCK_OPEN_THREAD_CHANNEL, target);
     showChat(chat);
   };
@@ -794,8 +970,35 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const onActivate = (event: Electron.IpcMainEvent, target: unknown) => {
     if ((fromDock(event) || fromNotch(event)) && isTarget(target)) openChat(target);
   };
+  /** "+": pick a project (and optionally the agent); "Bez projektu" keeps the old behaviour. */
   const onNew = (event: Electron.IpcMainEvent) => {
-    if (fromDock(event)) openChat(null);
+    if (!fromDock(event) || !alive(dock)) return;
+    const projectItem = (p: DockProject): Electron.MenuItemConstructorOptions => {
+      const forProject = agents.filter((a) => a.environmentId === p.environmentId);
+      const open = (instanceId?: string) =>
+        openNewChat({
+          environmentId: p.environmentId,
+          projectId: p.projectId,
+          ...(instanceId ? { instanceId } : {}),
+        });
+      return {
+        label: `${p.pinned ? "★ " : ""}${p.title}`,
+        submenu: [
+          { label: "Domyślny agent projektu", click: () => open() },
+          ...(forProject.length ? [{ type: "separator" as const }] : []),
+          ...forProject.map((a) => ({ label: a.name, click: () => open(a.instanceId) })),
+        ],
+      };
+    };
+    const first = projects.slice(0, 10);
+    const rest = projects.slice(10);
+    Electron.Menu.buildFromTemplate([
+      { label: "Nowa rozmowa w projekcie", enabled: false },
+      ...first.map(projectItem),
+      ...(rest.length ? [{ label: "Więcej projektów", submenu: rest.map(projectItem) }] : []),
+      { type: "separator" },
+      { label: "Bez projektu", click: () => openNewChat(null) },
+    ]).popup({ window: dock });
   };
   const onDockResize = (event: Electron.IpcMainEvent, value: unknown) => {
     if (!fromDock(event) || typeof value !== "object" || value === null) return;
@@ -966,7 +1169,53 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       { label: "Otwórz obok paska", click: () => openChat(target) },
       { label: "Otwórz w głównym oknie T3", click: () => openInMain(target) },
       { type: "separator" },
-      ...(item === undefined ? [] : [lookMenu(lookKey(item.agent), item.agentName)]),
+      ...(item === undefined
+        ? []
+        : [
+            {
+              label: "Ta rozmowa",
+              submenu: [
+                {
+                  label: "Zmień nazwę…",
+                  click: () => {
+                    const key = keyOf(item);
+                    void askName(
+                      "Nazwa rozmowy",
+                      settings.threadLooks[key]?.name ?? item.title,
+                    ).then((name) => {
+                      if (name === null) return;
+                      const own = { ...settings.threadLooks[key] };
+                      if (name.trim() && name.trim() !== item.title)
+                        own.name = name.trim().slice(0, 60);
+                      else delete own.name;
+                      const next = { ...settings.threadLooks };
+                      if (Object.keys(own).length > 0) next[key] = own;
+                      else delete next[key];
+                      settings.threadLooks = next;
+                      saveSettings();
+                      broadcast();
+                    });
+                  },
+                },
+                ownLookMenu("Wygląd tej rozmowy", lookOf(item), (change) => {
+                  if (change !== null) return changeOwn("threadLooks", keyOf(item), change);
+                  const { name } = settings.threadLooks[keyOf(item)] ?? {};
+                  changeOwn("threadLooks", keyOf(item), null);
+                  if (name) changeOwn("threadLooks", keyOf(item), { name });
+                }),
+              ],
+            },
+            ...(item.projectId === undefined
+              ? []
+              : [
+                  ownLookMenu(
+                    `Wygląd projektu „${item.projectTitle ?? "projekt"}”`,
+                    lookOf({ ...item, threadId: "" }),
+                    (change) => changeOwn("projectLooks", projectKey(item)!, change),
+                  ),
+                ]),
+            lookMenu(lookKey(item.agent), item.agentName),
+          ]),
       { type: "separator" },
       { label: "Usuń z paska", click: () => unkeep(keyOf(target)) },
     ]).popup({ window: dock });
@@ -994,6 +1243,8 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
             sendLooks();
           }
           // One entry per thread: the first, most urgent report wins.
+          projects = [...(next.projects ?? [])];
+          agents = [...(next.agents ?? [])];
           reported = new Map();
           const reportedThreads = new Set<string>();
           for (const item of next.items) {
