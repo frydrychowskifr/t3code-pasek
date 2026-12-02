@@ -216,7 +216,29 @@ const html = String.raw`<!doctype html>
       Liquid.spring("w", 46, 0.15, 0.7);
       Liquid.spring("h", 26, 0.15, 0.7);
       Liquid.spring("drip", 0, 0.08, 0.8);
-      Liquid.setRender(render);
+      let sentShape = "";
+      const reportShape = () => {
+        const cx = W() / 2;
+        const width = Liquid.value("w");
+        const height = Liquid.value("h") + Math.max(0, Liquid.value("drip"));
+        const rects = [
+          { x: cx - width / 2 - 48, width: width + 96, height: 28 },
+          { x: cx - width / 2 - 8, width: width + 16, height: height + 12 },
+        ].map((rect) => ({
+          x: Math.max(0, Math.floor(rect.x)),
+          y: 0,
+          width: Math.ceil(rect.width),
+          height: Math.ceil(rect.height),
+        }));
+        const serialized = JSON.stringify(rects);
+        if (serialized === sentShape) return;
+        sentShape = serialized;
+        window.t3Notch.shape(rects);
+      };
+      Liquid.setRender((now) => {
+        render(now);
+        reportShape();
+      });
 
       window.t3Notch.onState((state) => {
         Liquid.setMotion(state.motion !== false);

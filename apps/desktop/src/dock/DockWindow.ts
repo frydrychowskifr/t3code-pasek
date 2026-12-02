@@ -38,10 +38,12 @@ import {
   DOCK_PUBLISH_CHANNEL,
   DOCK_REMOVE_CHANNEL,
   DOCK_RESIZE_CHANNEL,
+  DOCK_SHAPE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
   NOTCH_HIT_CHANNEL,
   NOTCH_ITEMS_CHANNEL,
   NOTCH_POINTER_OUT_CHANNEL,
+  NOTCH_SHAPE_CHANNEL,
 } from "../ipc/channels.ts";
 import { buildDockDataUrl, DOCK_LAYOUT } from "./dockPage.ts";
 import { buildNotchDataUrl, NOTCH_LAYOUT } from "./notchPage.ts";
@@ -95,6 +97,8 @@ interface DockSettings {
   motion: MotionMode;
   chatWidth: number;
   chatHeight: number;
+  /** Cut the overlay windows to their shapes, for machines where transparency renders black. */
+  clip: boolean;
   /** Conversations on the strip, `environmentId/threadId`, oldest first. */
   kept: Array<string>;
 }
@@ -105,6 +109,7 @@ const DEFAULT_SETTINGS: DockSettings = {
   motion: "ac",
   chatWidth: 400,
   chatHeight: 600,
+  clip: false,
   kept: [],
 };
 const SCALES = [
@@ -133,6 +138,7 @@ const loadSettings = (): DockSettings => {
         : DEFAULT_SETTINGS.motion,
       chatWidth: Math.max(340, number(raw.chatWidth, DEFAULT_SETTINGS.chatWidth)),
       chatHeight: Math.max(360, number(raw.chatHeight, DEFAULT_SETTINGS.chatHeight)),
+      clip: raw.clip === true,
       kept: Array.isArray(raw.kept)
         ? raw.kept.filter((key): key is string => typeof key === "string").slice(-MAX_KEPT)
         : [],
@@ -638,6 +644,51 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const fromChat = (event: Electron.IpcMainEvent) =>
     alive(chat) && event.sender.id === chat.webContents.id;
 
+  // Without GPU compositing Windows paints transparent windows black, so they are cut to shape.
+  const gpuCompositing = () => {
+    const status = (Electron.app.getGPUFeatureStatus() as { gpu_compositing?: unknown })
+      .gpu_compositing;
+    return typeof status !== "string" || status.startsWith("enabled");
+  };
+  const clipping = () => environment.platform !== "darwin" && (settings.clip || !gpuCompositing());
+  const shapes = new Map<number, Array<Electron.Rectangle>>();
+  const applyShape = (window: Electron.BrowserWindow | null) => {
+    if (!alive(window) || environment.platform === "darwin") return;
+    const rects = clipping() ? (shapes.get(window.webContents.id) ?? []) : [];
+    window.setShape(rects);
+  };
+  const onShape =
+    (window: () => Electron.BrowserWindow | null) =>
+    (event: Electron.IpcMainEvent, value: unknown) => {
+      const target = window();
+      if (!alive(target) || event.sender.id !== target.webContents.id || !Array.isArray(value)) {
+        return;
+      }
+      const zoom = scale();
+      const rects: Array<Electron.Rectangle> = [];
+      for (const rect of value.slice(0, 32)) {
+        if (typeof rect !== "object" || rect === null) continue;
+        const { x, y, width, height } = rect as Record<string, unknown>;
+        if (
+          typeof x !== "number" ||
+          typeof y !== "number" ||
+          typeof width !== "number" ||
+          typeof height !== "number" ||
+          ![x, y, width, height].every(Number.isFinite)
+        ) {
+          continue;
+        }
+        rects.push({
+          x: Math.floor(x * zoom),
+          y: Math.floor(y * zoom),
+          width: Math.ceil(width * zoom),
+          height: Math.ceil(height * zoom),
+        });
+      }
+      shapes.set(target.webContents.id, rects);
+      if (clipping()) applyShape(target);
+    };
+
   const onActivate = (event: Electron.IpcMainEvent, target: unknown) => {
     if ((fromDock(event) || fromNotch(event)) && isTarget(target)) openChat(target);
   };
@@ -759,6 +810,18 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
           broadcast();
         },
       },
+      {
+        label: "Przytnij do kształtu (gdy widać czarne tło)",
+        type: "checkbox",
+        checked: clipping(),
+        enabled: gpuCompositing(),
+        click: () => {
+          settings.clip = !settings.clip;
+          saveSettings();
+          applyShape(dock);
+          applyShape(notch);
+        },
+      },
       { type: "separator" },
       {
         label: "Przywróć położenie paska",
@@ -831,6 +894,8 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       [DOCK_ANCHORS_CHANNEL, onAnchors],
       [DOCK_HIT_CHANNEL, onDockHit],
       [NOTCH_HIT_CHANNEL, onNotchHit],
+      [DOCK_SHAPE_CHANNEL, onShape(() => dock)],
+      [NOTCH_SHAPE_CHANNEL, onShape(() => notch)],
       [DOCK_CHAT_CONTROL_CHANNEL, onChatControl],
       [
         DOCK_DRAG_CHANNEL,

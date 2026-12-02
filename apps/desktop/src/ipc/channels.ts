@@ -181,3 +181,5 @@ export const DOCK_POINTER_OUT_CHANNEL = "desktop:dock-pointer-out";
 export const NOTCH_POINTER_OUT_CHANNEL = "desktop:notch-pointer-out";
 export const DOCK_CHAT_THEME_CHANNEL = "desktop:dock-chat-theme";
 export const DOCK_REMOVE_CHANNEL = "desktop:dock-remove";
+export const DOCK_SHAPE_CHANNEL = "desktop:dock-shape";
+export const NOTCH_SHAPE_CHANNEL = "desktop:notch-shape";

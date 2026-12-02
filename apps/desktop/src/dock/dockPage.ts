@@ -185,6 +185,8 @@ const html = String.raw`<!doctype html>
 
       const showLabel = (item, y) => {
         hovered = item ? keyOf(item) : null;
+        // A frame reports the label's area to the window shape.
+        Liquid.wake();
         if (!item) {
           label.style.display = "none";
           return;
@@ -379,7 +381,37 @@ const html = String.raw`<!doctype html>
       Liquid.spring("height", bodyHeight(), 0.14, 0.7);
       Liquid.spring("open", 0, 0.18, 0.68);
       Liquid.spring("neckY", 0, 0.2, 0.7);
-      Liquid.setRender(render);
+      let sentShape = "";
+      const reportShape = () => {
+        const w = W();
+        const top = L.pad;
+        const h = Liquid.value("height");
+        const rects = [
+          { x: w - L.body - 16, y: top - 8, width: L.body + 16, height: h + 16 },
+          { x: w - 28, y: top - 36, width: 28, height: h + 72 },
+        ];
+        if (state.chat && Liquid.value("open") > 0.02) {
+          rects.push({ x: w - L.body - L.neck - 2, y: top, width: L.neck + 4, height: h });
+        }
+        if (label.style.display === "block") {
+          const box = label.getBoundingClientRect();
+          rects.push({ x: box.left - 4, y: box.top - 4, width: box.width + 8, height: box.height + 8 });
+        }
+        const rounded = rects.map((rect) => ({
+          x: Math.max(0, Math.floor(rect.x)),
+          y: Math.max(0, Math.floor(rect.y)),
+          width: Math.ceil(rect.width),
+          height: Math.ceil(rect.height),
+        }));
+        const serialized = JSON.stringify(rounded);
+        if (serialized === sentShape) return;
+        sentShape = serialized;
+        window.t3Dock.shape(rounded);
+      };
+      Liquid.setRender((now) => {
+        render(now);
+        reportShape();
+      });
 
       const requestSize = () =>
         window.t3Dock.resize({ width: W(), height: bodyHeight() + 2 * L.pad });

@@ -12,11 +12,13 @@ import {
   DOCK_POINTER_OUT_CHANNEL,
   DOCK_REMOVE_CHANNEL,
   DOCK_RESIZE_CHANNEL,
+  DOCK_SHAPE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
   NOTCH_HIT_CHANNEL,
   NOTCH_ITEMS_CHANNEL,
   NOTCH_POINTER_OUT_CHANNEL,
   NOTCH_RESIZE_CHANNEL,
+  NOTCH_SHAPE_CHANNEL,
 } from "./ipc/channels.ts";
 
 const listen = (channel: string, listener: (state: unknown) => void) => {
@@ -29,6 +31,7 @@ const listen = (channel: string, listener: (state: unknown) => void) => {
 
 type Target = { environmentId: string; threadId: string };
 type Size = { width: number; height: number };
+type Rect = { x: number; y: number; width: number; height: number };
 
 contextBridge.exposeInMainWorld("t3Dock", {
   onState: (listener: (state: unknown) => void) => listen(DOCK_ITEMS_CHANNEL, listener),
@@ -40,6 +43,7 @@ contextBridge.exposeInMainWorld("t3Dock", {
   itemMenu: (target: Target) => ipcRenderer.send(DOCK_ITEM_MENU_CHANNEL, target),
   remove: (target: Target) => ipcRenderer.send(DOCK_REMOVE_CHANNEL, target),
   hit: (inside: boolean) => ipcRenderer.send(DOCK_HIT_CHANNEL, inside),
+  shape: (rects: Array<Rect>) => ipcRenderer.send(DOCK_SHAPE_CHANNEL, rects),
   anchors: (anchors: Record<string, number>) => ipcRenderer.send(DOCK_ANCHORS_CHANNEL, anchors),
   onPointerOut: (listener: () => void) => {
     const wrapped = () => listener();
@@ -53,6 +57,7 @@ contextBridge.exposeInMainWorld("t3Notch", {
   activate: (target: Target) => ipcRenderer.send(NOTCH_ACTIVATE_CHANNEL, target),
   resize: (size: Size) => ipcRenderer.send(NOTCH_RESIZE_CHANNEL, size),
   hit: (inside: boolean) => ipcRenderer.send(NOTCH_HIT_CHANNEL, inside),
+  shape: (rects: Array<Rect>) => ipcRenderer.send(NOTCH_SHAPE_CHANNEL, rects),
   onPointerOut: (listener: () => void) => {
     const wrapped = () => listener();
     ipcRenderer.on(NOTCH_POINTER_OUT_CHANNEL, wrapped);
