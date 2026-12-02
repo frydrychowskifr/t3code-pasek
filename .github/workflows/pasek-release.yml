@@ -85,7 +85,7 @@ jobs:
     needs: sync
     if: needs.sync.outputs.release == 'true'
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - arch: x64
@@ -133,6 +133,11 @@ jobs:
         run: |
           vp run dist:desktop:artifact --platform win --target nsis --arch "${{ matrix.arch }}" \
             --build-version "${{ needs.sync.outputs.version }}" --verbose
+
+      - name: List packaged files
+        if: failure()
+        shell: bash
+        run: find release -path '*unpacked*' -type f | sed 's|^release/[^/]*/||' | sort
 
       # Both arches write latest.yml; the publish job merges the two.
       - name: Collect installer
