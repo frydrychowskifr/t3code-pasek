@@ -8,7 +8,12 @@ import { environmentShell } from "./state/shell";
 
 const VARS = [
   "--message",
+  "--message-surface",
   "--message-foreground",
+  "--contrast-message-foreground",
+  "--message-action",
+  "--message-action-foreground",
+  "--message-action-hover",
   "--primary",
   "--primary-foreground",
   "--ring",
@@ -26,8 +31,17 @@ const applyColor = (root: HTMLElement, color: string | null) => {
     return;
   }
   const foreground = foregroundFor(color);
+  // The user's bubble reads --message-surface; the send button reads --message-action.
   root.style.setProperty("--message", color);
+  root.style.setProperty("--message-surface", color);
   root.style.setProperty("--message-foreground", foreground);
+  root.style.setProperty("--contrast-message-foreground", foreground);
+  root.style.setProperty("--message-action", color);
+  root.style.setProperty("--message-action-foreground", foreground);
+  root.style.setProperty(
+    "--message-action-hover",
+    `color-mix(in srgb, ${color} 85%, ${foreground})`,
+  );
   root.style.setProperty("--primary", color);
   root.style.setProperty("--primary-foreground", foreground);
   root.style.setProperty("--ring", color);
