@@ -126,11 +126,17 @@ jobs:
         shell: bash
         run: node scripts/update-release-package-versions.ts "${{ needs.sync.outputs.version }}"
 
+      # T3 builds Windows on Linux, where the V8 compile cache is skipped; a native build adds ~40 files.
+      - name: Allow the compile cache in the payload
+        shell: bash
+        run: |
+          sed -i 's/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80;/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;/' scripts/build-desktop-artifact.ts
+          grep -q 'WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;' scripts/build-desktop-artifact.ts
+
       - name: Build installer
         shell: bash
         env:
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
-          T3CODE_DESKTOP_KEEP_STAGE: "true"
         run: |
           vp run dist:desktop:artifact --platform win --target nsis --arch "${{ matrix.arch }}" \
             --build-version "${{ needs.sync.outputs.version }}" --verbose
