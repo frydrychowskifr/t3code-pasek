@@ -1,0 +1,200 @@
+# Builds this fork's Windows installers. Once a day it merges the newest stable
+# T3 Code release; a release is published whenever `pasek` has unreleased commits.
+name: Pasek release
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  push:
+    branches: [pasek]
+  workflow_dispatch:
+
+concurrency:
+  group: pasek-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    name: Merge upstream and pick a version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: pasek
+          fetch-depth: 0
+          ssh-key: ${{ secrets.PASEK_DEPLOY_KEY }}
+
+      # Upstream workflows target T3's own runners and secrets; only this one runs here.
+      - name: Keep only this workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows" --paginate \
+            --jq '.workflows[] | select(.state == "active") | select(.path != ".github/workflows/pasek-release.yml") | .id' |
+            while read -r id; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"; done
+
+      - name: Merge the newest stable upstream release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch --quiet --no-tags upstream 'refs/tags/v*:refs/tags/v*'
+          latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "Newest stable upstream release: $latest"
+          if git merge-base --is-ancestor "$latest" HEAD; then
+            echo "Already contains $latest."
+            exit 0
+          fi
+          if ! git merge --no-edit -m "Merge T3 Code $latest" "$latest"; then
+            git merge --abort
+            echo "::error::T3 Code $latest conflicts with the pasek changes. Merge it by hand."
+            exit 1
+          fi
+          git push origin HEAD:pasek
+
+      - name: Pick the release version
+        id: version
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if git tag --points-at HEAD | grep -qE -- '-pasek\.[0-9]+$'; then
+            echo "This commit is already released."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base=$(git tag -l 'v*' --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          base=${base#v}
+          last=$(git tag -l "v$base-pasek.*" | sed -E 's/.*-pasek\.//' | sort -n | tail -1)
+          version="$base-pasek.$(( ${last:-0} + 1 ))"
+          echo "Releasing $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Windows ${{ matrix.arch }}
+    needs: sync
+    if: needs.sync.outputs.release == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            rust_target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install
+        run: vp install
+
+      # The public T3 Connect ids (Clerk publishable key, relay URL) from the repo's example env.
+      - name: Use public T3 Connect config
+        shell: bash
+        run: cp .env.example .env
+
+      - name: Set the release version
+        shell: bash
+        run: node scripts/update-release-package-versions.ts "${{ needs.sync.outputs.version }}"
+
+      - name: Build installer
+        shell: bash
+        env:
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+        run: |
+          vp run dist:desktop:artifact --platform win --target nsis --arch "${{ matrix.arch }}" \
+            --build-version "${{ needs.sync.outputs.version }}" --verbose
+
+      # Both arches write latest.yml; the publish job merges the two.
+      - name: Collect installer
+        shell: bash
+        run: |
+          mkdir -p out
+          cp release/*.exe release/*.blockmap out/
+          cp release/latest.yml "out/latest-win-${{ matrix.arch }}.yml"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-${{ matrix.arch }}
+          path: out/
+          retention-days: 7
+
+  publish:
+    name: Publish release
+    needs: [sync, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          ssh-key: ${{ secrets.PASEK_DEPLOY_KEY }}
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install
+        run: vp install
+
+      # Pushed with the deploy key: the job token may not create refs to commits that change workflows.
+      - name: Tag the release
+        run: |
+          git tag "v${{ needs.sync.outputs.version }}" "${{ needs.sync.outputs.sha }}"
+          git push origin "v${{ needs.sync.outputs.version }}"
+
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Merge update manifests
+        run: |
+          node scripts/merge-update-manifests.ts --platform win \
+            assets/latest-win-x64.yml assets/latest-win-arm64.yml assets/latest.yml
+          rm assets/latest-win-x64.yml assets/latest-win-arm64.yml
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ needs.sync.outputs.version }}"
+          gh release create "v$version" assets/* \
+            --verify-tag \
+            --title "T3 Code z paskiem $version" \
+            --notes "Instalator: T3-Code-$version-x64.exe (Intel/AMD) albo T3-Code-$version-arm64.exe (Surface, Snapdragon)."
