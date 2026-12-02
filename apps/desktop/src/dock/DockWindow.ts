@@ -30,6 +30,7 @@ import {
   DOCK_ITEM_MENU_CHANNEL,
   DOCK_ITEMS_CHANNEL,
   DOCK_KEPT_CHANNEL,
+  DOCK_LOOKS_CHANNEL,
   DOCK_MENU_CHANNEL,
   DOCK_NEW_CHANNEL,
   DOCK_OPEN_NEW_CHANNEL,
@@ -45,6 +46,14 @@ import {
   NOTCH_POINTER_OUT_CHANNEL,
   NOTCH_SHAPE_CHANNEL,
 } from "../ipc/channels.ts";
+import {
+  AGENT_FACES,
+  AGENT_PALETTE,
+  AGENT_SHAPES,
+  type AgentLook,
+  DEFAULT_AGENT_LOOKS,
+  resolveAgentLooks,
+} from "./agentLooks.ts";
 import { buildDockDataUrl, DOCK_LAYOUT } from "./dockPage.ts";
 import { buildNotchDataUrl, NOTCH_LAYOUT } from "./notchPage.ts";
 import { trustRenderer } from "./trustedRenderers.ts";
@@ -99,6 +108,10 @@ interface DockSettings {
   chatHeight: number;
   /** Cut the overlay windows to their shapes, for machines where transparency renders black. */
   clip: boolean;
+  /** Per-agent colour, face and shape. */
+  looks: Record<string, AgentLook>;
+  /** Wear the agent's colours in the main window too, not only in the chat window. */
+  themeMain: boolean;
   /** Conversations on the strip, `environmentId/threadId`, oldest first. */
   kept: Array<string>;
 }
@@ -110,6 +123,8 @@ const DEFAULT_SETTINGS: DockSettings = {
   chatWidth: 400,
   chatHeight: 600,
   clip: false,
+  looks: { ...DEFAULT_AGENT_LOOKS },
+  themeMain: true,
   kept: [],
 };
 const SCALES = [
@@ -139,17 +154,21 @@ const loadSettings = (): DockSettings => {
       chatWidth: Math.max(340, number(raw.chatWidth, DEFAULT_SETTINGS.chatWidth)),
       chatHeight: Math.max(360, number(raw.chatHeight, DEFAULT_SETTINGS.chatHeight)),
       clip: raw.clip === true,
+      looks: resolveAgentLooks(raw.looks),
+      themeMain: raw.themeMain !== false,
       kept: Array.isArray(raw.kept)
         ? raw.kept.filter((key): key is string => typeof key === "string").slice(-MAX_KEPT)
         : [],
     };
   } catch {
-    return { ...DEFAULT_SETTINGS, kept: [] };
+    return { ...DEFAULT_SETTINGS, looks: { ...DEFAULT_AGENT_LOOKS }, kept: [] };
   }
 };
 
 const keyOf = (target: Target) => `${target.environmentId}/${target.threadId}`;
 const environmentOf = (key: string) => key.slice(0, key.indexOf("/"));
+const threadOf = (key: string) => key.slice(key.indexOf("/") + 1);
+const lookKey = (agent: string) => (agent in DEFAULT_AGENT_LOOKS ? agent : "other");
 
 const isTarget = (value: unknown): value is Target => {
   if (typeof value !== "object" || value === null) return false;
@@ -316,14 +335,87 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
         selected,
         chat: chatGeometry,
         motion: on,
+        looks: settings.looks,
       });
     }
     if (alive(notch) && notchLoaded) {
-      notch.webContents.send(NOTCH_ITEMS_CHANNEL, { items: shown, motion: on });
+      notch.webContents.send(NOTCH_ITEMS_CHANNEL, {
+        items: shown,
+        motion: on,
+        looks: settings.looks,
+      });
       const wanted = settings.notch && shown.length > 0;
       if (wanted && !notch.isVisible()) notch.showInactive();
       if (!wanted && notch.isVisible()) notch.hide();
     }
+  };
+
+  /** The main window and the chat window colour themselves from these. */
+  const sendLooks = () => {
+    const payload = { looks: settings.looks, themeMain: settings.themeMain };
+    const targets = [publisherId === null ? null : Electron.webContents.fromId(publisherId)];
+    if (alive(chat) && chatLoaded) targets.push(chat.webContents);
+    for (const target of targets) target?.send(DOCK_LOOKS_CHANNEL, payload);
+  };
+  const setLook = (agent: string, change: Partial<AgentLook>) => {
+    const base = settings.looks[agent] ?? DEFAULT_AGENT_LOOKS[agent] ?? DEFAULT_AGENT_LOOKS.other!;
+    settings.looks = { ...settings.looks, [agent]: { ...base, ...change } };
+    saveSettings();
+    sendLooks();
+    broadcast();
+  };
+  const swatch = (hex: string) => {
+    const size = 12;
+    const n = Number.parseInt(hex.slice(1), 16);
+    const pixels = Buffer.alloc(size * size * 4);
+    for (let i = 0; i < size * size; i++) {
+      pixels[i * 4] = n & 255;
+      pixels[i * 4 + 1] = (n >> 8) & 255;
+      pixels[i * 4 + 2] = (n >> 16) & 255;
+      pixels[i * 4 + 3] = 255;
+    }
+    return Electron.nativeImage.createFromBitmap(pixels, { width: size, height: size });
+  };
+  const lookMenu = (agent: string, agentName: string): Electron.MenuItemConstructorOptions => {
+    const look = settings.looks[agent] ?? DEFAULT_AGENT_LOOKS.other!;
+    return {
+      label: `Wygląd: ${agentName}`,
+      submenu: [
+        {
+          label: "Kolor",
+          submenu: AGENT_PALETTE.map((option) => ({
+            label: option.label,
+            type: "radio" as const,
+            icon: swatch(option.value),
+            checked: look.color === option.value,
+            click: () => setLook(agent, { color: option.value }),
+          })),
+        },
+        {
+          label: "Twarz",
+          submenu: AGENT_FACES.map((option) => ({
+            label: option.label,
+            type: "radio" as const,
+            checked: look.face === option.value,
+            click: () => setLook(agent, { face: option.value }),
+          })),
+        },
+        {
+          label: "Kształt",
+          submenu: AGENT_SHAPES.map((option) => ({
+            label: option.label,
+            type: "radio" as const,
+            checked: look.shape === option.value,
+            click: () => setLook(agent, { shape: option.value }),
+          })),
+        },
+        { type: "separator" },
+        {
+          label: "Przywróć domyślny wygląd",
+          click: () => setLook(agent, DEFAULT_AGENT_LOOKS[agent] ?? DEFAULT_AGENT_LOOKS.other!),
+        },
+      ],
+    };
   };
 
   const sendKept = () => {
@@ -335,8 +427,17 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const refreshKept = (liveEnvironmentIds: ReadonlySet<string> | null) => {
     const before = settings.kept.join("|");
     for (const [key, item] of reported) {
-      if (ACTIVE.has(item.status) && !settings.kept.includes(key)) settings.kept.push(key);
+      if (!ACTIVE.has(item.status) || settings.kept.includes(key)) continue;
+      // The same thread kept under another environment moves to this one.
+      settings.kept = settings.kept.filter((candidate) => threadOf(candidate) !== item.threadId);
+      settings.kept.push(key);
     }
+    const seenThreads = new Set<string>();
+    settings.kept = settings.kept.filter((key) => {
+      if (seenThreads.has(threadOf(key))) return false;
+      seenThreads.add(threadOf(key));
+      return true;
+    });
     // A kept thread missing from a loaded environment was archived or deleted.
     if (liveEnvironmentIds !== null) {
       settings.kept = settings.kept.filter(
@@ -507,6 +608,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       sentTheme = "";
       window.webContents.send(DOCK_CHAT_PINNED_CHANNEL, pinned);
       sendTheme();
+      sendLooks();
     });
     window.on("blur", () => {
       if (!pinned && resize === null) hideChat();
@@ -811,6 +913,16 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
         },
       },
       {
+        label: "Kolory agenta w głównym oknie",
+        type: "checkbox",
+        checked: settings.themeMain,
+        click: () => {
+          settings.themeMain = !settings.themeMain;
+          saveSettings();
+          sendLooks();
+        },
+      },
+      {
         label: "Przytnij do kształtu (gdy widać czarne tło)",
         type: "checkbox",
         checked: clipping(),
@@ -849,9 +961,12 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   };
   const onItemMenu = (event: Electron.IpcMainEvent, target: unknown) => {
     if (!fromDock(event) || !alive(dock) || !isTarget(target)) return;
+    const item = reported.get(keyOf(target));
     Electron.Menu.buildFromTemplate([
       { label: "Otwórz obok paska", click: () => openChat(target) },
       { label: "Otwórz w głównym oknie T3", click: () => openInMain(target) },
+      { type: "separator" },
+      ...(item === undefined ? [] : [lookMenu(lookKey(item.agent), item.agentName)]),
       { type: "separator" },
       { label: "Usuń z paska", click: () => unkeep(keyOf(target)) },
     ]).popup({ window: dock });
@@ -876,8 +991,16 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
               destroyAll();
             });
             sendKept();
+            sendLooks();
           }
-          reported = new Map(next.items.map((item) => [keyOf(item), item]));
+          // One entry per thread: the first, most urgent report wins.
+          reported = new Map();
+          const reportedThreads = new Set<string>();
+          for (const item of next.items) {
+            if (reportedThreads.has(item.threadId)) continue;
+            reportedThreads.add(item.threadId);
+            reported.set(keyOf(item), item);
+          }
           refreshKept(new Set(next.liveEnvironmentIds));
           ensureOverlays();
           broadcast();

@@ -1,4 +1,6 @@
 /** Desktop dock (local addition): the animated agent icon shared by the dock and the notch. */
+import { DEFAULT_AGENT_LOOKS } from "./agentLooks.ts";
+
 export const AGENT_ICON_CSS = String.raw`
   .agent { --c:#9a9aa2; --eye:#161616; position:relative; width:36px; height:36px;
            border-radius:11px; background:var(--c); flex:none; }
@@ -8,12 +10,18 @@ export const AGENT_ICON_CSS = String.raw`
   .agent.sm { width:22px; height:22px; border-radius:7px; }
   .agent.sm .eyes { gap:4px; }
   .agent.sm .eye { width:3px; height:6px; border-radius:2px; }
-  .a-claude { --c:#d9774b; }
-  .a-codex { --c:#e6e6e8; --eye:#151515; }
-  .a-hermes { --c:#8b6cf0; --eye:#ffffff; }
-  .a-gemini { --c:#3fa9a0; }
-  .a-cursor { --c:#4a4a52; --eye:#ffffff; }
-  .a-other { --c:#6b7a8f; --eye:#ffffff; }
+  .agent.s-circle { border-radius:50%; }
+  .agent.s-drop { border-radius:50% 50% 50% 22%; }
+  .f-round .eye { width:7px; height:7px; border-radius:50%; }
+  .agent.sm.f-round .eye { width:4px; height:4px; }
+  .f-visor .eye:last-child, .f-cyclops .eye:last-child { display:none; }
+  .f-visor .eye { width:20px !important; height:5px !important; border-radius:3px; }
+  .agent.sm.f-visor .eye { width:12px !important; height:3px !important; }
+  .f-arcs .eye { width:9px; height:5px !important; background:transparent;
+                 border:2.5px solid var(--eye); border-bottom:0; border-radius:9px 9px 0 0; }
+  .agent.sm.f-arcs .eye { width:5px; height:3px !important; border-width:1.5px; }
+  .f-cyclops .eye { width:9px; height:12px; border-radius:5px; }
+  .agent.sm.f-cyclops .eye { width:5px; height:7px; }
 
   .st-working, .st-preparing { animation: a-bob 1.4s ease-in-out infinite; }
   .st-working .eyes, .st-preparing .eyes { animation: a-look 2.4s ease-in-out infinite; }
@@ -44,11 +52,23 @@ export const AGENT_ICON_CSS = String.raw`
 
 /** Script source (inline in the dock pages) that builds an icon element. */
 export const AGENT_ICON_SCRIPT = String.raw`
-  const AGENTS = new Set(["claude", "codex", "hermes", "gemini", "cursor"]);
+  const DEFAULT_LOOKS = ${JSON.stringify(DEFAULT_AGENT_LOOKS)};
+  let LOOKS = DEFAULT_LOOKS;
+  const setLooks = (looks) => {
+    LOOKS = looks && typeof looks === "object" ? looks : DEFAULT_LOOKS;
+  };
+  const eyeColor = (hex) => {
+    const n = parseInt(String(hex).slice(1), 16);
+    const light = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+    return light > 150 ? "#151515" : "#ffffff";
+  };
   const agentIcon = (agent, status, small) => {
     const icon = document.createElement("div");
-    const kind = AGENTS.has(agent) ? agent : "other";
-    icon.className = "agent a-" + kind + " st-" + status + (small ? " sm" : "");
+    const look = LOOKS[agent] || LOOKS.other || DEFAULT_LOOKS.other;
+    icon.className =
+      "agent f-" + look.face + " s-" + look.shape + " st-" + status + (small ? " sm" : "");
+    icon.style.setProperty("--c", look.color);
+    icon.style.setProperty("--eye", eyeColor(look.color));
     const eyes = document.createElement("div");
     eyes.className = "eyes";
     eyes.append(document.createElement("i"), document.createElement("i"));

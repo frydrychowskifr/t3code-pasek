@@ -1167,6 +1167,10 @@ export interface DesktopBridge {
     ) => void;
     onMiniChatPinned: (listener: (pinned: boolean) => void) => () => void;
     onMiniChatShown: (listener: () => void) => () => void;
+    /** Each agent's colour as set on the strip, and whether the main window wears it too. */
+    onLooks: (
+      listener: (looks: { colors: Record<string, string>; themeMain: boolean }) => void,
+    ) => () => void;
     /** Which agent the chat window talks to, so it can wear that agent's colours. */
     onMiniChatTheme: (
       listener: (theme: { agent: string; agentName: string } | null) => void,

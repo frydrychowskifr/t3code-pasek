@@ -241,6 +241,7 @@ const html = String.raw`<!doctype html>
       });
 
       window.t3Notch.onState((state) => {
+        setLooks(state.looks);
         Liquid.setMotion(state.motion !== false);
         for (const item of state.items) {
           const before = previous.get(keyOf(item));

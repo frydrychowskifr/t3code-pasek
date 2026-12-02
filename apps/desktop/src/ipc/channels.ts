@@ -183,3 +183,4 @@ export const DOCK_CHAT_THEME_CHANNEL = "desktop:dock-chat-theme";
 export const DOCK_REMOVE_CHANNEL = "desktop:dock-remove";
 export const DOCK_SHAPE_CHANNEL = "desktop:dock-shape";
 export const NOTCH_SHAPE_CHANNEL = "desktop:notch-shape";
+export const DOCK_LOOKS_CHANNEL = "desktop:dock-looks";

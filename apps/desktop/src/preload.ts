@@ -162,6 +162,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
     },
+    onLooks: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        const { looks, themeMain } = payload as { looks?: unknown; themeMain?: unknown };
+        if (typeof looks !== "object" || looks === null) return;
+        const colors: Record<string, string> = {};
+        for (const [agent, look] of Object.entries(looks as Record<string, unknown>)) {
+          const color = (look as { color?: unknown } | null)?.color;
+          if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) colors[agent] = color;
+        }
+        listener({ colors, themeMain: themeMain !== false });
+      };
+      ipcRenderer.on(IpcChannels.DOCK_LOOKS_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_LOOKS_CHANNEL, handler);
+    },
     onMiniChatTheme: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, theme: unknown) => {
         if (theme === null) return listener(null);

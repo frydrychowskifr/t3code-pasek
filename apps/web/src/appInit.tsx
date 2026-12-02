@@ -27,6 +27,7 @@ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocati
 import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEverythingRun";
 import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
+import { startAgentTheme } from "./agentTheme";
 import { startDockPublisher } from "./components/DockPublisher";
 import { isMiniChatWindow, startMiniChatChrome, startMiniChatNavigation } from "./miniChat";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
@@ -327,6 +328,7 @@ export function startAppServices(): AppRouter {
   if (isElectron && !miniChat) startDesktopUpdateLaunchNotice();
   if (miniChat) startMiniChatNavigation(router);
   if (miniChat) startMiniChatChrome();
+  if (isElectron) startAgentTheme(appAtomRegistry, router, miniChat);
 
   return router;
 }

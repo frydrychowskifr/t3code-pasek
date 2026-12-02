@@ -418,6 +418,7 @@ const html = String.raw`<!doctype html>
 
       window.t3Dock.onState((next) => {
         const countChanged = next.items.length !== state.items.length;
+        setLooks(next.looks);
         state = next;
         if (state.chat) showLabel(null);
         Liquid.setMotion(next.motion !== false);

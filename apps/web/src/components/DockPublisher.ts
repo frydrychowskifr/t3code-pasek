@@ -69,6 +69,19 @@ function classifyAgent(
   return { agent: "other", agentName: name.slice(0, 40) || "Agent" };
 }
 
+/** The icon family of one thread, for colouring its conversation; null while it is unknown. */
+export function agentOfThread(
+  registry: AtomRegistry.AtomRegistry,
+  target: { environmentId: EnvironmentId; threadId: string },
+): string | null {
+  const shell = registry.get(environmentShell.stateValueAtom(target.environmentId));
+  if (shell.status !== "live" || Option.isNone(shell.snapshot)) return null;
+  const raw = shell.snapshot.value.threads.find((thread) => thread.id === target.threadId);
+  if (raw === undefined) return null;
+  const thread = presentThreadShell(target.environmentId, raw, null);
+  return classifyAgent(thread.providerInstanceId, thread.modelSelection).agent;
+}
+
 export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: AnyRouter) {
   const dock = window.desktopBridge?.dock;
   if (!dock) return () => {};
@@ -83,9 +96,16 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
 
   const flush = () => {
     scheduled = false;
+    // A thread two environments both report is one conversation; the most urgent report wins.
+    const seen = new Set<string>();
     const items = [...perEnvironment.values()]
       .flat()
-      .sort((a, b) => ORDER[a.status] - ORDER[b.status]);
+      .sort((a, b) => ORDER[a.status] - ORDER[b.status])
+      .filter((item) => {
+        if (seen.has(item.threadId)) return false;
+        seen.add(item.threadId);
+        return true;
+      });
     const payload = { items, liveEnvironmentIds: [...liveEnvironments] };
     const serialized = JSON.stringify(payload);
     if (serialized === lastSent) return;
