@@ -2,17 +2,6 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import {
   DOCK_ACTIVATE_CHANNEL,
-  KONTROLER_STATE_CHANNEL,
-  KONTROLER_HIT_CHANNEL,
-  KONTROLER_SHAPE_CHANNEL,
-  KONTROLER_MENU_CHANNEL,
-  KONTROLER_ACT_CHANNEL,
-  KONTROLER_POINTER_OUT_CHANNEL,
-  KONTROLER_OPEN_CHANNEL,
-  KONTROLER_SETTINGS_GET_CHANNEL,
-  KONTROLER_SETTINGS_SAVE_CHANNEL,
-  KONTROLER_CONNECT_CHANNEL,
-  KONTROLER_DISCONNECT_CHANNEL,
   DOCK_ANCHORS_CHANNEL,
   DOCK_DRAG_CHANNEL,
   DOCK_HIT_CHANNEL,
@@ -68,31 +57,10 @@ contextBridge.exposeInMainWorld("t3Notch", {
   activate: (target: Target) => ipcRenderer.send(NOTCH_ACTIVATE_CHANNEL, target),
   resize: (size: Size) => ipcRenderer.send(NOTCH_RESIZE_CHANNEL, size),
   hit: (inside: boolean) => ipcRenderer.send(NOTCH_HIT_CHANNEL, inside),
-  openKontroler: (link: string) => ipcRenderer.send(KONTROLER_OPEN_CHANNEL, link),
   shape: (rects: Array<Rect>) => ipcRenderer.send(NOTCH_SHAPE_CHANNEL, rects),
   onPointerOut: (listener: () => void) => {
     const wrapped = () => listener();
     ipcRenderer.on(NOTCH_POINTER_OUT_CHANNEL, wrapped);
     return () => ipcRenderer.removeListener(NOTCH_POINTER_OUT_CHANNEL, wrapped);
   },
-});
-
-contextBridge.exposeInMainWorld("t3Kontroler", {
-  onState: (listener: (state: unknown) => void) => listen(KONTROLER_STATE_CHANNEL, listener),
-  hit: (inside: boolean) => ipcRenderer.send(KONTROLER_HIT_CHANNEL, inside),
-  shape: (rects: Array<Rect>) => ipcRenderer.send(KONTROLER_SHAPE_CHANNEL, rects),
-  menu: () => ipcRenderer.send(KONTROLER_MENU_CHANNEL),
-  act: (action: unknown) => ipcRenderer.send(KONTROLER_ACT_CHANNEL, action),
-  onPointerOut: (listener: () => void) => {
-    const wrapped = () => listener();
-    ipcRenderer.on(KONTROLER_POINTER_OUT_CHANNEL, wrapped);
-    return () => ipcRenderer.removeListener(KONTROLER_POINTER_OUT_CHANNEL, wrapped);
-  },
-});
-
-contextBridge.exposeInMainWorld("t3KontrolerSettings", {
-  get: () => ipcRenderer.invoke(KONTROLER_SETTINGS_GET_CHANNEL),
-  save: (settings: unknown) => ipcRenderer.send(KONTROLER_SETTINGS_SAVE_CHANNEL, settings),
-  connect: (url: string) => ipcRenderer.invoke(KONTROLER_CONNECT_CHANNEL, url),
-  disconnect: () => ipcRenderer.invoke(KONTROLER_DISCONNECT_CHANNEL),
 });

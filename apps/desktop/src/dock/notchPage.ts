@@ -37,12 +37,6 @@ const html = String.raw`<!doctype html>
       .failed { color: #ef5b5b; }
       .done { color: #3fb97a; }
       .count { color: #9a9aa2; font-size: 12px; }
-      .kmark { width: 16px; height: 4px; border-radius: 2px; background: #ffffff; flex: none; margin: 0 3px; }
-      .kmark.przypomnienie { background: #3fb9b0; }
-      .kmark.overdue { background: #f08a3c; }
-      .kmark.question { background: #8b6cf0; }
-      .kmark.working { background: #6b7a8f; }
-      .ksec { color: #8d8d96; font-size: 11px; letter-spacing: .04em; padding: 6px 6px 0; height: 16px; }
       .list .line { height: 40px; padding: 0 6px; border-radius: 10px; }
       .list .line:hover { background: #1c1c1f; }
       .list .title { color: #9a9aa2; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
@@ -77,7 +71,6 @@ const html = String.raw`<!doctype html>
       const ACTIVE = ["approval", "input", "request", "preparing", "working", "waiting"];
       const keyOf = (item) => item.environmentId + "/" + item.threadId;
       let items = [];
-      let kontroler = { head: null, list: [] };
       let previous = new Map();
       let finished = null;
       let finishedTimer = 0;
@@ -116,40 +109,12 @@ const html = String.raw`<!doctype html>
         return line;
       };
 
-      /** A Kontroler entry: a coloured mark, its hour or label, and what it is. */
-      const kontrolerLine = (entry, withTitle) => {
-        const line = document.createElement("div");
-        line.className = "line";
-        const mark = document.createElement("span");
-        mark.className = "kmark " + entry.kind + " " + entry.state;
-        const msg = document.createElement("div");
-        msg.className = "msg";
-        const name = document.createElement("b");
-        name.textContent = entry.label;
-        const text = document.createElement("span");
-        text.className = entry.tone;
-        text.textContent = " " + entry.text;
-        msg.append(name, text);
-        if (withTitle) {
-          const title = document.createElement("div");
-          title.className = "title";
-          title.textContent = "Kontroler";
-          msg.append(title);
-        }
-        line.append(mark, msg);
-        line.addEventListener("click", () => window.t3Notch.openKontroler(entry.link));
-        return line;
-      };
-
-      /** Needs-you first (an agent's approval, then Kontroler's urgent), then errors, work, the rest. */
+      /** The one thing worth saying: needs-you, then errors, then work, then a fresh finish. */
       const headline = () => {
         const pick = (statuses) => items.find((item) => statuses.includes(item.status));
-        const needsYou = pick(ATTENTION);
-        if (needsYou) return { item: needsYou, text: null };
-        if (kontroler.head && kontroler.head.urgent) return { k: kontroler.head };
-        const item = pick(["failed", "limited"]) || pick(["working", "preparing", "waiting"]);
+        const item =
+          pick(ATTENTION) || pick(["failed", "limited"]) || pick(["working", "preparing", "waiting"]);
         if (item) return { item, text: null };
-        if (kontroler.head) return { k: kontroler.head };
         if (finished) return { item: finished, text: "skończył" };
         return null;
       };
@@ -182,16 +147,15 @@ const html = String.raw`<!doctype html>
 
       const layout = () => {
         const head = headline();
-        const listed = items.length + kontroler.list.length;
-        const nextMode = hovering && listed > 0 ? "list" : head ? "line" : "drop";
+        const nextMode = hovering && items.length > 0 ? "list" : head ? "line" : "drop";
         mode = nextMode;
         content.replaceChildren();
         let width = 46;
         let height = 26;
         if (mode === "line") {
-          const line = head.k ? kontrolerLine(head.k, false) : lineFor(head.item, false, head.text);
+          const line = lineFor(head.item, false, head.text);
           const active = items.filter((item) => ACTIVE.includes(item.status)).length;
-          const others = active - (head.item && ACTIVE.includes(head.item.status) ? 1 : 0);
+          const others = active - (ACTIVE.includes(head.item.status) ? 1 : 0);
           if (others > 0) {
             const count = document.createElement("span");
             count.className = "count";
@@ -206,16 +170,9 @@ const html = String.raw`<!doctype html>
           const list = document.createElement("div");
           list.className = "list";
           for (const item of items) list.append(lineFor(item, true, null));
-          if (kontroler.list.length > 0) {
-            const section = document.createElement("div");
-            section.className = "ksec";
-            section.textContent = "KONTROLER DZIŚ";
-            list.append(section);
-            for (const entry of kontroler.list) list.append(kontrolerLine(entry, false));
-          }
           content.append(list);
           width = 360;
-          height = 12 + items.length * 40 + (kontroler.list.length > 0 ? 22 + kontroler.list.length * 40 : 0);
+          height = 12 + items.length * 40;
         }
         content.style.opacity = "0";
         requestAnimationFrame(() => {
@@ -285,7 +242,6 @@ const html = String.raw`<!doctype html>
 
       window.t3Notch.onState((state) => {
         setLooks(state.looks);
-        kontroler = state.kontroler || { head: null, list: [] };
         Liquid.setMotion(state.motion !== false);
         for (const item of state.items) {
           const before = previous.get(keyOf(item));
