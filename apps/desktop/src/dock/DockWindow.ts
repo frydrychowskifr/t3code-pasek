@@ -36,6 +36,7 @@ import {
   DOCK_OPEN_THREAD_CHANNEL,
   DOCK_POINTER_OUT_CHANNEL,
   DOCK_PUBLISH_CHANNEL,
+  DOCK_REMOVE_CHANNEL,
   DOCK_RESIZE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
   NOTCH_HIT_CHANNEL,
@@ -780,6 +781,9 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       },
     ]).popup({ window: dock });
   };
+  const onRemove = (event: Electron.IpcMainEvent, target: unknown) => {
+    if (fromDock(event) && isTarget(target)) unkeep(keyOf(target));
+  };
   const onItemMenu = (event: Electron.IpcMainEvent, target: unknown) => {
     if (!fromDock(event) || !alive(dock) || !isTarget(target)) return;
     Electron.Menu.buildFromTemplate([
@@ -838,6 +842,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       ],
       [DOCK_MENU_CHANNEL, onDockMenu],
       [DOCK_ITEM_MENU_CHANNEL, onItemMenu],
+      [DOCK_REMOVE_CHANNEL, onRemove],
     ];
   for (const [channel, listener] of listeners) Electron.ipcMain.on(channel, listener);
   Electron.screen.on("display-metrics-changed", onDisplayChange);

@@ -10,6 +10,7 @@ import {
   DOCK_MENU_CHANNEL,
   DOCK_NEW_CHANNEL,
   DOCK_POINTER_OUT_CHANNEL,
+  DOCK_REMOVE_CHANNEL,
   DOCK_RESIZE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
   NOTCH_HIT_CHANNEL,
@@ -37,6 +38,7 @@ contextBridge.exposeInMainWorld("t3Dock", {
   drag: (phase: "start" | "end") => ipcRenderer.send(DOCK_DRAG_CHANNEL, phase),
   menu: () => ipcRenderer.send(DOCK_MENU_CHANNEL),
   itemMenu: (target: Target) => ipcRenderer.send(DOCK_ITEM_MENU_CHANNEL, target),
+  remove: (target: Target) => ipcRenderer.send(DOCK_REMOVE_CHANNEL, target),
   hit: (inside: boolean) => ipcRenderer.send(DOCK_HIT_CHANNEL, inside),
   anchors: (anchors: Record<string, number>) => ipcRenderer.send(DOCK_ANCHORS_CHANNEL, anchors),
   onPointerOut: (listener: () => void) => {

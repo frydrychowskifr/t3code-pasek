@@ -49,6 +49,14 @@ const html = String.raw`<!doctype html>
         display: grid; place-items: center; font-size: 20px; cursor: pointer;
       }
       .plus:hover { border-color: #8a8a92; color: #ffffff; }
+      .close {
+        position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; z-index: 2;
+        display: none; place-items: center; border-radius: 6px; cursor: pointer;
+        background: #2a2a2e; color: #e6e6e8; font-size: 13px; line-height: 1;
+        border: 1px solid #000000;
+      }
+      .close:hover { background: #ef5b5b; color: #ffffff; }
+      .slot.hover .close { display: grid; }
       .grip {
         position: absolute; width: 36px; height: 20px; margin-top: -3px; cursor: grab;
         display: flex; flex-direction: column; justify-content: center; gap: 3px;
@@ -280,10 +288,20 @@ const html = String.raw`<!doctype html>
           slot.append(agentIcon(item.agent, item.status, false));
           const ring = usageRing(item);
           if (ring) slot.append(ring);
+          const close = document.createElement("div");
+          close.className = "close";
+          close.textContent = "×";
+          close.title = "Usuń z paska";
+          close.addEventListener("click", (event) => {
+            event.stopPropagation();
+            showLabel(null);
+            window.t3Dock.remove({ environmentId: item.environmentId, threadId: item.threadId });
+          });
+          slot.append(close);
           const slotY = y + 8;
           place(slot, slotY);
           anchors[keyOf(item)] = slotY + 18;
-          slotRects.push({ item, top: slotY - 8, bottom: slotY + 44, y: slotY });
+          slotRects.push({ item, el: slot, top: slotY - 8, bottom: slotY + 44, y: slotY });
           slot.addEventListener("click", () => {
             showLabel(null);
             window.t3Dock.activate({ environmentId: item.environmentId, threadId: item.threadId });
@@ -340,6 +358,9 @@ const html = String.raw`<!doctype html>
             ? slotRects.find((rect) => y >= rect.top && y < rect.bottom)
             : null;
         const key = slot ? keyOf(slot.item) : null;
+        // The close button shows on the icon under the pointer, also while the chat is open.
+        const under = overStrip ? slotRects.find((rect) => y >= rect.top && y < rect.bottom) : null;
+        for (const rect of slotRects) rect.el?.classList.toggle("hover", rect === under);
         if (key !== hovered) showLabel(slot ? slot.item : null, slot ? slot.y : 0);
       };
       document.addEventListener("mousemove", (event) => onPointer(event.clientX, event.clientY));
