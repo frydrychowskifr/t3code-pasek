@@ -130,6 +130,7 @@ jobs:
         shell: bash
         env:
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+          T3CODE_DESKTOP_KEEP_STAGE: "true"
         run: |
           vp run dist:desktop:artifact --platform win --target nsis --arch "${{ matrix.arch }}" \
             --build-version "${{ needs.sync.outputs.version }}" --verbose
@@ -137,7 +138,9 @@ jobs:
       - name: List packaged files
         if: failure()
         shell: bash
-        run: find release -path '*unpacked*' -type f | sed 's|^release/[^/]*/||' | sort
+        run: |
+          find "$(cygpath "$LOCALAPPDATA")/Temp" -path '*t3code-desktop-win-stage-*/app/dist/win-unpacked/*' -type f |
+            sed 's|.*/win-unpacked/||' | sort
 
       # Both arches write latest.yml; the publish job merges the two.
       - name: Collect installer
