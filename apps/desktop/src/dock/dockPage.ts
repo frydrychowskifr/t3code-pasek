@@ -143,16 +143,14 @@ const html = String.raw`<!doctype html>
           return;
         }
         // Grows out of the icon's height until it spans the chat, a little past each end.
-        const joinTop = neckY - (neckY - (state.chat.top - 6)) * open;
-        const joinBottom = neckY + (state.chat.bottom + 6 - neckY) * open;
-        setAttrs(join, {
-          x: chatEdge - 10, y: joinTop, width: L.neck + 40, height: Math.max(0, joinBottom - joinTop),
-        });
+        const top = neckY - (neckY - (state.chat.top - 6)) * open;
+        const bottom = neckY + (state.chat.bottom + 6 - neckY) * open;
+        setAttrs(join, { x: chatEdge - 10, y: top, width: L.neck + 40, height: Math.max(0, bottom - top) });
         for (const drip of DRIPS) {
           const d = drift(now, 0.0011, drip.phase, 4);
           setAttrs(drip.el, {
             cx: chatEdge + 2 + d.x,
-            cy: joinTop + drip.fy * (joinBottom - joinTop) + d.y,
+            cy: top + drip.fy * (bottom - top) + d.y,
             r: Math.max(0, drip.r * open + d.r),
           });
         }
