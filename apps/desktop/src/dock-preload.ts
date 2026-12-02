@@ -9,10 +9,12 @@ import {
   DOCK_ITEMS_CHANNEL,
   DOCK_MENU_CHANNEL,
   DOCK_NEW_CHANNEL,
+  DOCK_POINTER_OUT_CHANNEL,
   DOCK_RESIZE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
   NOTCH_HIT_CHANNEL,
   NOTCH_ITEMS_CHANNEL,
+  NOTCH_POINTER_OUT_CHANNEL,
   NOTCH_RESIZE_CHANNEL,
 } from "./ipc/channels.ts";
 
@@ -37,6 +39,11 @@ contextBridge.exposeInMainWorld("t3Dock", {
   itemMenu: (target: Target) => ipcRenderer.send(DOCK_ITEM_MENU_CHANNEL, target),
   hit: (inside: boolean) => ipcRenderer.send(DOCK_HIT_CHANNEL, inside),
   anchors: (anchors: Record<string, number>) => ipcRenderer.send(DOCK_ANCHORS_CHANNEL, anchors),
+  onPointerOut: (listener: () => void) => {
+    const wrapped = () => listener();
+    ipcRenderer.on(DOCK_POINTER_OUT_CHANNEL, wrapped);
+    return () => ipcRenderer.removeListener(DOCK_POINTER_OUT_CHANNEL, wrapped);
+  },
 });
 
 contextBridge.exposeInMainWorld("t3Notch", {
@@ -44,4 +51,9 @@ contextBridge.exposeInMainWorld("t3Notch", {
   activate: (target: Target) => ipcRenderer.send(NOTCH_ACTIVATE_CHANNEL, target),
   resize: (size: Size) => ipcRenderer.send(NOTCH_RESIZE_CHANNEL, size),
   hit: (inside: boolean) => ipcRenderer.send(NOTCH_HIT_CHANNEL, inside),
+  onPointerOut: (listener: () => void) => {
+    const wrapped = () => listener();
+    ipcRenderer.on(NOTCH_POINTER_OUT_CHANNEL, wrapped);
+    return () => ipcRenderer.removeListener(NOTCH_POINTER_OUT_CHANNEL, wrapped);
+  },
 });

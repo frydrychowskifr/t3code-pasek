@@ -33,11 +33,13 @@ import {
   DOCK_NEW_CHANNEL,
   DOCK_OPEN_NEW_CHANNEL,
   DOCK_OPEN_THREAD_CHANNEL,
+  DOCK_POINTER_OUT_CHANNEL,
   DOCK_PUBLISH_CHANNEL,
   DOCK_RESIZE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
   NOTCH_HIT_CHANNEL,
   NOTCH_ITEMS_CHANNEL,
+  NOTCH_POINTER_OUT_CHANNEL,
 } from "../ipc/channels.ts";
 import { buildDockDataUrl, DOCK_LAYOUT } from "./dockPage.ts";
 import { buildNotchDataUrl, NOTCH_LAYOUT } from "./notchPage.ts";
@@ -219,8 +221,9 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const dockWidth = () => DOCK_LAYOUT.windowWidth * scale();
   const dockTop = () => {
     const area = workArea();
+    const margin = (DOCK_LAYOUT.pad - 8) * scale();
     const centred = area.y + (area.height - dockHeight) / 2 + settings.offsetY;
-    return Math.max(area.y, Math.min(area.y + area.height - dockHeight, centred));
+    return Math.max(area.y - margin, Math.min(area.y + area.height - dockHeight + margin, centred));
   };
   const chatBounds = () => {
     const area = workArea();
@@ -517,6 +520,8 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     );
 
   const destroyAll = () => {
+    for (const timer of pointerWatch.values()) clearInterval(timer);
+    pointerWatch.clear();
     stopDrag();
     stopResize();
     for (const window of [dock, notch, chat]) if (alive(window)) window.destroy();
@@ -562,6 +567,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   }
   const startDrag = () => {
     if (drag !== null) return;
+    if (alive(dock)) dock.setIgnoreMouseEvents(false);
     const startOffset = settings.offsetY;
     drag = {
       ...follow((_dx, dy) => {
@@ -627,15 +633,48 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     anchors = next;
     if (chatVisible() && resize === null && drag === null) placeChat();
   };
+  /**
+   * Forwarded mouse events stop once the pointer leaves a click-through window, so the page
+   * cannot see it go. While a page holds the pointer, poll the cursor and tell it when it left.
+   */
+  const watchPointer = (window: Electron.BrowserWindow, channel: string) => {
+    // @effect-diagnostics-next-line globalTimers:off - cheap cursor poll only while hovered.
+    const timer = setInterval(() => {
+      if (window.isDestroyed()) {
+        clearInterval(timer);
+        return;
+      }
+      if (drag !== null || resize !== null) return;
+      const point = Electron.screen.getCursorScreenPoint();
+      const bounds = window.getBounds();
+      const inside =
+        point.x >= bounds.x &&
+        point.x < bounds.x + bounds.width &&
+        point.y >= bounds.y &&
+        point.y < bounds.y + bounds.height;
+      if (inside) return;
+      clearInterval(timer);
+      window.setIgnoreMouseEvents(true, { forward: true });
+      window.webContents.send(channel);
+    }, 200);
+    return timer;
+  };
+  const pointerWatch = new Map<number, ReturnType<typeof setInterval>>();
   const onHit =
-    (window: () => Electron.BrowserWindow | null) =>
+    (window: () => Electron.BrowserWindow | null, channel: string) =>
     (event: Electron.IpcMainEvent, inside: unknown) => {
       const target = window();
       if (!alive(target) || event.sender.id !== target.webContents.id) return;
+      if (inside !== true && target === dock && drag !== null) return;
       target.setIgnoreMouseEvents(inside !== true, { forward: true });
+      const id = target.webContents.id;
+      const existing = pointerWatch.get(id);
+      if (existing !== undefined) clearInterval(existing);
+      pointerWatch.delete(id);
+      if (inside === true) pointerWatch.set(id, watchPointer(target, channel));
     };
-  const onDockHit = onHit(() => dock);
-  const onNotchHit = onHit(() => notch);
+  const onDockHit = onHit(() => dock, DOCK_POINTER_OUT_CHANNEL);
+  const onNotchHit = onHit(() => notch, NOTCH_POINTER_OUT_CHANNEL);
   const onChatControl = (event: Electron.IpcMainEvent, action: unknown) => {
     if (!fromChat(event) || !alive(chat)) return;
     if (action === "pin") setPinned(true);

@@ -196,6 +196,13 @@ const html = String.raw`<!doctype html>
           layout();
         }
       });
+      window.t3Notch.onPointerOut(() => {
+        hitInside = false;
+        if (hovering) {
+          hovering = false;
+          layout();
+        }
+      });
       document.addEventListener("mouseleave", () => {
         if (hitInside) window.t3Notch.hit(false);
         hitInside = false;

@@ -50,7 +50,7 @@ const html = String.raw`<!doctype html>
       }
       .plus:hover { border-color: #8a8a92; color: #ffffff; }
       .grip {
-        position: absolute; width: 36px; height: 14px; cursor: grab;
+        position: absolute; width: 36px; height: 20px; margin-top: -3px; cursor: grab;
         display: flex; flex-direction: column; justify-content: center; gap: 3px;
       }
       .grip i { display: block; height: 2px; border-radius: 1px; background: #4a4a52; margin: 0 8px; }
@@ -86,8 +86,22 @@ const html = String.raw`<!doctype html>
       const keyOf = (item) => item.environmentId + "/" + item.threadId;
       const edge = svgEl("rect", shapes);
       const body = svgEl("rect", shapes);
-      const wall = svgEl("rect", shapes);
-      const neck = svgEl("rect", shapes);
+      // Up to two bridges to the chat, each flaring where it meets the chat's edge.
+      const BRIDGES = [0, 1].map(() => ({
+        rect: svgEl("rect", shapes),
+        flareTop: svgEl("circle", shapes),
+        flareBottom: svgEl("circle", shapes),
+      }));
+      // Every opening pours a little differently: one bridge or two, thin or thick.
+      const BRIDGE_STYLES = [
+        [{ dy: 0, h: 30 }],
+        [{ dy: 0, h: 18 }],
+        [{ dy: 0, h: 40 }],
+        [{ dy: -13, h: 14 }, { dy: 14, h: 12 }],
+        [{ dy: -6, h: 24 }, { dy: 24, h: 9 }],
+        [{ dy: -20, h: 10 }, { dy: 6, h: 22 }],
+      ];
+      let bridgeStyle = BRIDGE_STYLES[0];
       const BLOBS = [
         { fy: 0.06, r: 13, speed: 0.0010, amp: 6 },
         { fy: 0.34, r: 9, speed: 0.0013, amp: 6 },
@@ -99,6 +113,8 @@ const html = String.raw`<!doctype html>
       let anchors = {};
       let hovered = null;
       let hitInside = false;
+      let dragging = false;
+      let slotRects = [];
 
       const W = () => window.innerWidth;
       const bodyHeight = () => L.inner + L.grip + state.items.length * L.slot + L.plus + L.inner;
@@ -120,23 +136,29 @@ const html = String.raw`<!doctype html>
             r: Math.max(0, blob.r + d.r),
           });
         }
-        // The neck to the chat window melts into an invisible wall at the chat's edge.
+        // Bridges to the chat window; the clip keeps every shape off the chat itself.
         const open = Liquid.value("open");
         const chatEdge = x - L.neck;
         setAttrs(clipRect, { x: chatEdge, width: w - chatEdge });
         const neckY = Liquid.value("neckY");
-        if (open > 0.02 && state.chat) {
-          setAttrs(neck, {
-            x: chatEdge - 10, y: neckY - 15 * open, width: L.neck + 30, height: 30 * open, rx: 12,
+        BRIDGES.forEach((bridge, i) => {
+          const style = bridgeStyle[i];
+          if (!style || open <= 0.02 || !state.chat) {
+            setAttrs(bridge.rect, { width: 0, height: 0 });
+            setAttrs(bridge.flareTop, { r: 0 });
+            setAttrs(bridge.flareBottom, { r: 0 });
+            return;
+          }
+          const grow = Math.min(1, open * (1 + i * 0.25)) * (i === 0 ? 1 : Math.max(0, open * 1.3 - 0.3));
+          const cy = neckY + style.dy;
+          const h = style.h * grow;
+          setAttrs(bridge.rect, {
+            x: chatEdge - 10, y: cy - h / 2, width: L.neck + 30, height: h, rx: Math.min(12, h / 2),
           });
-          setAttrs(wall, {
-            x: chatEdge - 40, y: state.chat.top + 22, width: 40,
-            height: Math.max(0, state.chat.bottom - state.chat.top - 44),
-          });
-        } else {
-          setAttrs(neck, { width: 0, height: 0 });
-          setAttrs(wall, { width: 0, height: 0 });
-        }
+          const flare = Math.max(0, (style.h * 0.35 + 4) * grow);
+          setAttrs(bridge.flareTop, { cx: chatEdge - 2, cy: cy - h / 2 - flare * 0.45, r: flare });
+          setAttrs(bridge.flareBottom, { cx: chatEdge - 2, cy: cy + h / 2 + flare * 0.45, r: flare });
+        });
       };
 
       const showLabel = (item, y) => {
@@ -170,9 +192,15 @@ const html = String.raw`<!doctype html>
         grip.addEventListener("pointerdown", (event) => {
           if (event.button !== 0) return;
           grip.setPointerCapture(event.pointerId);
+          dragging = true;
+          showLabel(null);
           window.t3Dock.drag("start");
         });
-        const endDrag = () => window.t3Dock.drag("end");
+        const endDrag = () => {
+          if (!dragging) return;
+          dragging = false;
+          window.t3Dock.drag("end");
+        };
         grip.addEventListener("pointerup", endDrag);
         grip.addEventListener("lostpointercapture", endDrag);
         place(grip, L.pad + L.inner);
@@ -180,6 +208,7 @@ const html = String.raw`<!doctype html>
 
         let y = L.pad + L.inner + L.grip;
         anchors = {};
+        slotRects = [];
         for (const item of state.items) {
           const slot = document.createElement("div");
           slot.className = "slot" + (keyOf(item) === state.selected ? " selected" : "");
@@ -188,8 +217,7 @@ const html = String.raw`<!doctype html>
           const slotY = y + 8;
           place(slot, slotY);
           anchors[keyOf(item)] = slotY + 18;
-          slot.addEventListener("mouseenter", () => showLabel(item, slotY));
-          slot.addEventListener("mouseleave", () => showLabel(null));
+          slotRects.push({ item, top: slotY - 8, bottom: slotY + 44, y: slotY });
           slot.addEventListener("click", () =>
             window.t3Dock.activate({ environmentId: item.environmentId, threadId: item.threadId }),
           );
@@ -231,9 +259,21 @@ const html = String.raw`<!doctype html>
         hitInside = inside;
         window.t3Dock.hit(inside);
       };
-      document.addEventListener("mousemove", (event) => setHit(isInside(event.clientX, event.clientY)));
-      document.addEventListener("mouseleave", () => {
-        setHit(false);
+      const onPointer = (x, y) => {
+        // While dragging, the window must keep the pointer or the drag drops.
+        if (dragging) return;
+        const inside = isInside(x, y);
+        setHit(inside);
+        const overStrip = inside && x >= W() - L.body - 10;
+        const slot = overStrip ? slotRects.find((rect) => y >= rect.top && y < rect.bottom) : null;
+        const key = slot ? keyOf(slot.item) : null;
+        if (key !== hovered) showLabel(slot ? slot.item : null, slot ? slot.y : 0);
+      };
+      document.addEventListener("mousemove", (event) => onPointer(event.clientX, event.clientY));
+      document.addEventListener("mouseleave", () => onPointer(-1, -1));
+      window.t3Dock.onPointerOut(() => {
+        if (dragging) return;
+        hitInside = false;
         showLabel(null);
       });
       document.addEventListener("contextmenu", (event) => {
@@ -257,6 +297,9 @@ const html = String.raw`<!doctype html>
         Liquid.spring("height", bodyHeight(), 0.14, 0.7);
         buildItems();
         const anchorKey = state.chat ? (state.selected ?? "new") : null;
+        if (anchorKey !== null && Liquid.value("open") < 0.05) {
+          bridgeStyle = BRIDGE_STYLES[Math.floor(Math.random() * BRIDGE_STYLES.length)];
+        }
         if (anchorKey !== null && anchors[anchorKey] !== undefined) {
           const neckY = Liquid.spring("neckY", anchors[anchorKey]);
           // Opening grows the neck in place rather than sliding it from the last spot.

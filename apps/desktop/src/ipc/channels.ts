@@ -177,3 +177,5 @@ export const DOCK_ANCHORS_CHANNEL = "desktop:dock-anchors";
 export const DOCK_ITEM_MENU_CHANNEL = "desktop:dock-item-menu";
 export const DOCK_CHAT_SHOWN_CHANNEL = "desktop:dock-chat-shown";
 export const NOTCH_HIT_CHANNEL = "desktop:notch-hit";
+export const DOCK_POINTER_OUT_CHANNEL = "desktop:dock-pointer-out";
+export const NOTCH_POINTER_OUT_CHANNEL = "desktop:notch-pointer-out";
