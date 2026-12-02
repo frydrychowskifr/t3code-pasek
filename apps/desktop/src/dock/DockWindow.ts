@@ -30,6 +30,7 @@ import {
   DOCK_ITEM_MENU_CHANNEL,
   DOCK_ITEMS_CHANNEL,
   DOCK_KEPT_CHANNEL,
+  KONTROLER_OPEN_CHANNEL,
   DOCK_LOOKS_CHANNEL,
   DOCK_MENU_CHANNEL,
   DOCK_NEW_CHANNEL,
@@ -54,6 +55,7 @@ import {
   DEFAULT_AGENT_LOOKS,
   resolveAgentLooks,
 } from "./agentLooks.ts";
+import { createKontrolerWidget } from "../kontroler/KontrolerWidget.ts";
 import { buildDockDataUrl, DOCK_LAYOUT } from "./dockPage.ts";
 import { buildNotchDataUrl, NOTCH_LAYOUT } from "./notchPage.ts";
 import { trustRenderer } from "./trustedRenderers.ts";
@@ -339,12 +341,14 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       });
     }
     if (alive(notch) && notchLoaded) {
+      const kontrolerDrop = kontroler.dropState();
       notch.webContents.send(NOTCH_ITEMS_CHANNEL, {
         items: shown,
         motion: on,
         looks: settings.looks,
+        kontroler: kontrolerDrop,
       });
-      const wanted = settings.notch && shown.length > 0;
+      const wanted = settings.notch && (shown.length > 0 || kontrolerDrop.head !== null);
       if (wanted && !notch.isVisible()) notch.showInactive();
       if (!wanted && notch.isVisible()) notch.hide();
     }
@@ -515,6 +519,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   };
 
   const ensureOverlays = () => {
+    kontroler.ensure();
     if (!alive(dock)) {
       dockLoaded = false;
       const window = makeOverlay(buildDockDataUrl(), (loaded) => {
@@ -656,6 +661,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     );
 
   const destroyAll = () => {
+    kontroler.destroy();
     for (const timer of pointerWatch.values()) clearInterval(timer);
     pointerWatch.clear();
     stopDrag();
@@ -759,6 +765,14 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     const rects = clipping() ? (shapes.get(window.webContents.id) ?? []) : [];
     window.setShape(rects);
   };
+  const kontroler = createKontrolerWidget({
+    preload: overlayPreload,
+    platform: environment.platform,
+    motion,
+    clipping,
+    onDropChange: () => broadcast(),
+  });
+
   const onShape =
     (window: () => Electron.BrowserWindow | null) =>
     (event: Electron.IpcMainEvent, value: unknown) => {
@@ -932,8 +946,11 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
           saveSettings();
           applyShape(dock);
           applyShape(notch);
+          kontroler.refreshLook();
         },
       },
+      { type: "separator" },
+      { label: "Kontroler na tym komputerze…", click: () => kontroler.openSettings() },
       { type: "separator" },
       {
         label: "Przywróć położenie paska",
@@ -971,8 +988,14 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       { label: "Usuń z paska", click: () => unkeep(keyOf(target)) },
     ]).popup({ window: dock });
   };
-  const onDisplayChange = () => placeAll();
-  const onPowerChange = () => broadcast();
+  const onDisplayChange = () => {
+    placeAll();
+    kontroler.refreshLook();
+  };
+  const onPowerChange = () => {
+    broadcast();
+    kontroler.refreshLook();
+  };
 
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
@@ -1019,6 +1042,12 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       [NOTCH_HIT_CHANNEL, onNotchHit],
       [DOCK_SHAPE_CHANNEL, onShape(() => dock)],
       [NOTCH_SHAPE_CHANNEL, onShape(() => notch)],
+      [
+        KONTROLER_OPEN_CHANNEL,
+        (event, link) => {
+          if (fromNotch(event) && typeof link === "string") kontroler.openLink(link);
+        },
+      ],
       [DOCK_CHAT_CONTROL_CHANNEL, onChatControl],
       [
         DOCK_DRAG_CHANNEL,
