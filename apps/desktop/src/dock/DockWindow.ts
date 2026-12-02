@@ -227,8 +227,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   };
   const chatBounds = () => {
     const area = workArea();
-    // Two pixels past the join, so rounding under display scaling never opens a slit.
-    const right = area.x + area.width - (DOCK_LAYOUT.body + DOCK_LAYOUT.neck) * scale() + 2;
+    const right = area.x + area.width - (DOCK_LAYOUT.body + DOCK_LAYOUT.neck) * scale();
     const width = Math.min(settings.chatWidth, right - area.x);
     const height = Math.min(settings.chatHeight, area.height);
     const anchor = anchors[selected ?? "new"] ?? dockHeight / scale() / 2;

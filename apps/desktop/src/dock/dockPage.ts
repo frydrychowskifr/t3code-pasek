@@ -86,18 +86,22 @@ const html = String.raw`<!doctype html>
       const keyOf = (item) => item.environmentId + "/" + item.threadId;
       const edge = svgEl("rect", shapes);
       const body = svgEl("rect", shapes);
-      // The chat window joins the strip along its whole height: one shape, no gap between.
-      const join = svgEl("rect", shapes);
-      // A few drips along the join; each opening places them differently.
-      const DRIPS = [0, 1, 2].map(() => ({ el: svgEl("circle", shapes), fy: 0, r: 0, phase: 0 }));
-      const shuffleDrips = () => {
-        for (const drip of DRIPS) {
-          drip.fy = Math.random();
-          drip.r = 5 + Math.random() * 9;
-          drip.phase = Math.random() * 6;
-        }
-      };
-      shuffleDrips();
+      // Up to two bridges to the chat, each flaring where it meets the chat's edge.
+      const BRIDGES = [0, 1].map(() => ({
+        rect: svgEl("rect", shapes),
+        flareTop: svgEl("circle", shapes),
+        flareBottom: svgEl("circle", shapes),
+      }));
+      // Every opening pours a little differently: one bridge or two, thin or thick.
+      const BRIDGE_STYLES = [
+        [{ dy: 0, h: 30 }],
+        [{ dy: 0, h: 18 }],
+        [{ dy: 0, h: 40 }],
+        [{ dy: -13, h: 14 }, { dy: 14, h: 12 }],
+        [{ dy: -6, h: 24 }, { dy: 24, h: 9 }],
+        [{ dy: -20, h: 10 }, { dy: 6, h: 22 }],
+      ];
+      let bridgeStyle = BRIDGE_STYLES[0];
       const BLOBS = [
         { fy: 0.06, r: 13, speed: 0.0010, amp: 6 },
         { fy: 0.34, r: 9, speed: 0.0013, amp: 6 },
@@ -132,28 +136,29 @@ const html = String.raw`<!doctype html>
             r: Math.max(0, blob.r + d.r),
           });
         }
-        // The join to the chat window; the clip keeps every shape off the chat itself.
+        // Bridges to the chat window; the clip keeps every shape off the chat itself.
         const open = Liquid.value("open");
         const chatEdge = x - L.neck;
         setAttrs(clipRect, { x: chatEdge, width: w - chatEdge });
         const neckY = Liquid.value("neckY");
-        if (open <= 0.02 || !state.chat) {
-          setAttrs(join, { width: 0, height: 0 });
-          for (const drip of DRIPS) setAttrs(drip.el, { r: 0 });
-          return;
-        }
-        // Grows out of the icon's height until it spans the chat, a little past each end.
-        const top = neckY - (neckY - (state.chat.top - 6)) * open;
-        const bottom = neckY + (state.chat.bottom + 6 - neckY) * open;
-        setAttrs(join, { x: chatEdge - 10, y: top, width: L.neck + 40, height: Math.max(0, bottom - top) });
-        for (const drip of DRIPS) {
-          const d = drift(now, 0.0011, drip.phase, 4);
-          setAttrs(drip.el, {
-            cx: chatEdge + 2 + d.x,
-            cy: top + drip.fy * (bottom - top) + d.y,
-            r: Math.max(0, drip.r * open + d.r),
+        BRIDGES.forEach((bridge, i) => {
+          const style = bridgeStyle[i];
+          if (!style || open <= 0.02 || !state.chat) {
+            setAttrs(bridge.rect, { width: 0, height: 0 });
+            setAttrs(bridge.flareTop, { r: 0 });
+            setAttrs(bridge.flareBottom, { r: 0 });
+            return;
+          }
+          const grow = Math.min(1, open * (1 + i * 0.25)) * (i === 0 ? 1 : Math.max(0, open * 1.3 - 0.3));
+          const cy = neckY + style.dy;
+          const h = style.h * grow;
+          setAttrs(bridge.rect, {
+            x: chatEdge - 10, y: cy - h / 2, width: L.neck + 30, height: h, rx: Math.min(12, h / 2),
           });
-        }
+          const flare = Math.max(0, (style.h * 0.35 + 4) * grow);
+          setAttrs(bridge.flareTop, { cx: chatEdge - 2, cy: cy - h / 2 - flare * 0.45, r: flare });
+          setAttrs(bridge.flareBottom, { cx: chatEdge - 2, cy: cy + h / 2 + flare * 0.45, r: flare });
+        });
       };
 
       const showLabel = (item, y) => {
@@ -293,7 +298,7 @@ const html = String.raw`<!doctype html>
         buildItems();
         const anchorKey = state.chat ? (state.selected ?? "new") : null;
         if (anchorKey !== null && Liquid.value("open") < 0.05) {
-          shuffleDrips();
+          bridgeStyle = BRIDGE_STYLES[Math.floor(Math.random() * BRIDGE_STYLES.length)];
         }
         if (anchorKey !== null && anchors[anchorKey] !== undefined) {
           const neckY = Liquid.spring("neckY", anchors[anchorKey]);
