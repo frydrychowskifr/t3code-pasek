@@ -375,8 +375,16 @@ const html = String.raw`<!doctype html>
           layout();
         }
       });
+      // A click on the drop opens the conversation it shows; with nothing shown, the list.
       document.addEventListener("click", (event) => {
         if (!isInside(event.clientX, event.clientY) || items.length === 0) return;
+        const head = headline();
+        if (mode === "line" && head && head.item) {
+          pinned = false;
+          window.t3Notch.activate({ environmentId: head.item.environmentId, threadId: head.item.threadId });
+          return;
+        }
+        if (mode === "list") return;
         pinned = !pinned;
         layout();
       });
