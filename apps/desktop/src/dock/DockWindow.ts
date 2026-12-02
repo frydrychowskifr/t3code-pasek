@@ -1,7 +1,8 @@
 /**
- * Desktop dock (local addition): agent icons at the right screen edge, a notch at the top with
- * the most urgent thread, and a compact chat window beside the strip. The main renderer
- * publishes the thread list; this module owns the three windows.
+ * Desktop dock (local addition): a liquid strip of agent icons at the right screen edge, a
+ * drop hanging from the top edge with the most urgent thread, and a chat window that pours out
+ * of the strip. The main renderer publishes thread statuses; this module owns the windows,
+ * the conversations kept on the strip, and the user's dock settings.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off - dock settings load synchronously before the windows open.
 import * as NodeFS from "node:fs";
@@ -19,10 +20,15 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import {
   DOCK_ACTIVATE_CHANNEL,
+  DOCK_ANCHORS_CHANNEL,
   DOCK_CHAT_CONTROL_CHANNEL,
   DOCK_CHAT_PINNED_CHANNEL,
+  DOCK_CHAT_SHOWN_CHANNEL,
   DOCK_DRAG_CHANNEL,
+  DOCK_HIT_CHANNEL,
+  DOCK_ITEM_MENU_CHANNEL,
   DOCK_ITEMS_CHANNEL,
+  DOCK_KEPT_CHANNEL,
   DOCK_MENU_CHANNEL,
   DOCK_NEW_CHANNEL,
   DOCK_OPEN_NEW_CHANNEL,
@@ -30,16 +36,15 @@ import {
   DOCK_PUBLISH_CHANNEL,
   DOCK_RESIZE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
+  NOTCH_HIT_CHANNEL,
   NOTCH_ITEMS_CHANNEL,
-  NOTCH_RESIZE_CHANNEL,
 } from "../ipc/channels.ts";
-import { buildDockDataUrl } from "./dockPage.ts";
-import { buildNotchDataUrl } from "./notchPage.ts";
+import { buildDockDataUrl, DOCK_LAYOUT } from "./dockPage.ts";
+import { buildNotchDataUrl, NOTCH_LAYOUT } from "./notchPage.ts";
 import { trustRenderer } from "./trustedRenderers.ts";
 
-const MAX_ITEMS = 12;
-const STRIP_WIDTH = 62;
-const CHAT_GAP = 10;
+const MAX_KEPT = 8;
+const ACTIVE = new Set(["approval", "input", "request", "preparing", "working", "waiting"]);
 
 const DockItem = Schema.Struct({
   environmentId: Schema.String.check(Schema.isMaxLength(256)),
@@ -57,32 +62,47 @@ const DockItem = Schema.Struct({
     "failed",
     "limited",
     "done",
+    "idle",
   ]),
 });
 type DockItem = typeof DockItem.Type;
+const DockPublish = Schema.Struct({
+  items: Schema.Array(DockItem),
+  liveEnvironmentIds: Schema.Array(Schema.String.check(Schema.isMaxLength(256))),
+});
 type Target = { readonly environmentId: string; readonly threadId: string };
-type Size = { width: number; height: number };
 
-/** What the user set on the dock: where the strip sits, how big it is, the chat size. */
+type MotionMode = "always" | "ac" | "never";
+/** What the user set on the dock, kept across restarts. */
 interface DockSettings {
   offsetY: number;
   scale: number;
   notch: boolean;
+  motion: MotionMode;
   chatWidth: number;
   chatHeight: number;
+  /** Conversations on the strip, `environmentId/threadId`, oldest first. */
+  kept: Array<string>;
 }
 const DEFAULT_SETTINGS: DockSettings = {
   offsetY: 0,
   scale: 1,
   notch: true,
+  motion: "ac",
   chatWidth: 400,
   chatHeight: 600,
+  kept: [],
 };
 const SCALES = [
   { label: "Małe", value: 0.8 },
   { label: "Średnie", value: 1 },
   { label: "Duże", value: 1.25 },
 ] as const;
+const MOTIONS: ReadonlyArray<{ label: string; value: MotionMode }> = [
+  { label: "Zawsze", value: "always" },
+  { label: "Tylko na zasilaczu", value: "ac" },
+  { label: "Nigdy", value: "never" },
+];
 
 const settingsPath = () => NodePath.join(Electron.app.getPath("userData"), "dock-settings.json");
 const loadSettings = (): DockSettings => {
@@ -94,31 +114,27 @@ const loadSettings = (): DockSettings => {
       offsetY: number(raw.offsetY, DEFAULT_SETTINGS.offsetY),
       scale: Math.min(1.5, Math.max(0.6, number(raw.scale, DEFAULT_SETTINGS.scale))),
       notch: typeof raw.notch === "boolean" ? raw.notch : DEFAULT_SETTINGS.notch,
+      motion: MOTIONS.some((option) => option.value === raw.motion)
+        ? (raw.motion as MotionMode)
+        : DEFAULT_SETTINGS.motion,
       chatWidth: Math.max(340, number(raw.chatWidth, DEFAULT_SETTINGS.chatWidth)),
       chatHeight: Math.max(360, number(raw.chatHeight, DEFAULT_SETTINGS.chatHeight)),
+      kept: Array.isArray(raw.kept)
+        ? raw.kept.filter((key): key is string => typeof key === "string").slice(-MAX_KEPT)
+        : [],
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, kept: [] };
   }
 };
 
 const keyOf = (target: Target) => `${target.environmentId}/${target.threadId}`;
+const environmentOf = (key: string) => key.slice(0, key.indexOf("/"));
 
 const isTarget = (value: unknown): value is Target => {
   if (typeof value !== "object" || value === null) return false;
   const { environmentId, threadId } = value as { environmentId?: unknown; threadId?: unknown };
   return typeof environmentId === "string" && typeof threadId === "string";
-};
-
-const readSize = (value: unknown, limits: { maxWidth: number; maxHeight: number }) => {
-  if (typeof value !== "object" || value === null) return null;
-  const { width, height } = value as { width?: unknown; height?: unknown };
-  if (typeof width !== "number" || typeof height !== "number") return null;
-  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
-  return {
-    width: Math.max(1, Math.min(limits.maxWidth, Math.ceil(width))),
-    height: Math.max(1, Math.min(limits.maxHeight, Math.ceil(height))),
-  };
 };
 
 /** The thread a chat window shows, read from its hash route (`#/<environment>/<thread>`). */
@@ -143,10 +159,6 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const appUrl = getDesktopUrl(environment.isDevelopment);
   const appOrigin = new URL(appUrl).origin;
 
-  let items: ReadonlyArray<DockItem> = [];
-  let selected: string | null = null;
-  let pinned = false;
-  let publisherId: number | null = null;
   const settings = loadSettings();
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   const saveSettings = () => {
@@ -159,8 +171,16 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
         .catch(() => undefined);
     }, 400);
   };
-  let dockSize: Size = { width: STRIP_WIDTH, height: 60 };
-  let notchSize: Size = { width: 300, height: 38 };
+
+  /** Latest status of every thread the publisher reported, by key. */
+  let reported = new Map<string, DockItem>();
+  let shown: ReadonlyArray<DockItem> = [];
+  let selected: string | null = null;
+  let chatTarget: string | null = null;
+  let pinned = false;
+  let publisherId: number | null = null;
+  let dockHeight = 200;
+  let anchors: Record<string, number> = {};
 
   let dock: Electron.BrowserWindow | null = null;
   let dockLoaded = false;
@@ -172,11 +192,157 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const alive = (window: Electron.BrowserWindow | null): window is Electron.BrowserWindow =>
     window !== null && !window.isDestroyed();
   const workArea = () => Electron.screen.getPrimaryDisplay().workArea;
+  const scale = () => settings.scale;
+  const motion = () =>
+    settings.motion === "always" ||
+    (settings.motion === "ac" && !Electron.powerMonitor.isOnBatteryPower());
 
-  const makeOverlay = (url: string, onLoad: () => void) => {
+  /**
+   * Windows with fractional display scaling round every setBounds, so re-applying a window's
+   * own size makes it creep larger. Only resize when the size really changes.
+   */
+  const moveWindow = (window: Electron.BrowserWindow, bounds: Electron.Rectangle) => {
+    const target = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.round(bounds.width),
+      height: Math.round(bounds.height),
+    };
+    const current = window.getBounds();
+    if (current.width === target.width && current.height === target.height) {
+      if (current.x !== target.x || current.y !== target.y) window.setPosition(target.x, target.y);
+      return;
+    }
+    window.setBounds(target);
+  };
+
+  const dockWidth = () => DOCK_LAYOUT.windowWidth * scale();
+  const dockTop = () => {
+    const area = workArea();
+    const centred = area.y + (area.height - dockHeight) / 2 + settings.offsetY;
+    return Math.max(area.y, Math.min(area.y + area.height - dockHeight, centred));
+  };
+  const chatBounds = () => {
+    const area = workArea();
+    const right = area.x + area.width - (DOCK_LAYOUT.body + DOCK_LAYOUT.neck) * scale();
+    const width = Math.min(settings.chatWidth, right - area.x);
+    const height = Math.min(settings.chatHeight, area.height);
+    const anchor = anchors[selected ?? "new"] ?? dockHeight / scale() / 2;
+    const anchorY = dockTop() + anchor * scale();
+    const y = Math.max(area.y, Math.min(area.y + area.height - height, anchorY - height / 2));
+    return { x: right - width, y, width, height };
+  };
+
+  const placeDock = () => {
+    if (!alive(dock)) return;
+    const area = workArea();
+    moveWindow(dock, {
+      x: area.x + area.width - dockWidth(),
+      y: dockTop(),
+      width: dockWidth(),
+      height: dockHeight,
+    });
+  };
+  const placeNotch = () => {
+    if (!alive(notch)) return;
+    const display = Electron.screen.getPrimaryDisplay().bounds;
+    const width = NOTCH_LAYOUT.windowWidth * scale();
+    moveWindow(notch, {
+      x: display.x + (display.width - width) / 2,
+      y: display.y,
+      width,
+      height: NOTCH_LAYOUT.windowHeight * scale(),
+    });
+  };
+  const placeChat = () => {
+    if (alive(chat)) moveWindow(chat, chatBounds());
+  };
+  const placeAll = () => {
+    placeDock();
+    placeNotch();
+    placeChat();
+  };
+
+  const chatVisible = () => alive(chat) && chat.isVisible();
+  const broadcast = () => {
+    const on = motion();
+    if (alive(dock) && dockLoaded) {
+      let chatGeometry: { top: number; bottom: number } | null = null;
+      if (chatVisible()) {
+        const bounds = chatBounds();
+        const top = dockTop();
+        chatGeometry = {
+          top: (bounds.y - top) / scale(),
+          bottom: (bounds.y + bounds.height - top) / scale(),
+        };
+      }
+      dock.webContents.send(DOCK_ITEMS_CHANNEL, {
+        items: shown,
+        selected,
+        chat: chatGeometry,
+        motion: on,
+      });
+    }
+    if (alive(notch) && notchLoaded) {
+      notch.webContents.send(NOTCH_ITEMS_CHANNEL, { items: shown, motion: on });
+      const wanted = settings.notch && shown.length > 0;
+      if (wanted && !notch.isVisible()) notch.showInactive();
+      if (!wanted && notch.isVisible()) notch.hide();
+    }
+  };
+
+  const sendKept = () => {
+    if (publisherId === null) return;
+    Electron.webContents.fromId(publisherId)?.send(DOCK_KEPT_CHANNEL, settings.kept);
+  };
+
+  /** Rebuilds the strip from the kept conversations, adding threads that started working. */
+  const refreshKept = (liveEnvironmentIds: ReadonlySet<string> | null) => {
+    const before = settings.kept.join("|");
+    for (const [key, item] of reported) {
+      if (ACTIVE.has(item.status) && !settings.kept.includes(key)) settings.kept.push(key);
+    }
+    // A kept thread missing from a loaded environment was archived or deleted.
+    if (liveEnvironmentIds !== null) {
+      settings.kept = settings.kept.filter(
+        (key) => reported.has(key) || !liveEnvironmentIds.has(environmentOf(key)),
+      );
+    }
+    while (settings.kept.length > MAX_KEPT) {
+      const quiet = settings.kept.findIndex((key) => {
+        const status = reported.get(key)?.status;
+        return status === undefined || !ACTIVE.has(status);
+      });
+      settings.kept.splice(quiet === -1 ? 0 : quiet, 1);
+    }
+    shown = settings.kept.flatMap((key) => {
+      const item = reported.get(key);
+      return item === undefined ? [] : [item];
+    });
+    if (settings.kept.join("|") !== before) {
+      saveSettings();
+      sendKept();
+    }
+  };
+
+  const keep = (key: string) => {
+    if (settings.kept.includes(key)) return;
+    settings.kept.push(key);
+    refreshKept(null);
+  };
+  const unkeep = (key: string) => {
+    settings.kept = settings.kept.filter((candidate) => candidate !== key);
+    saveSettings();
+    sendKept();
+    refreshKept(null);
+    if (chatTarget === key) hideChat();
+    else broadcast();
+  };
+
+  const makeOverlay = (url: string, onLoad: (window: Electron.BrowserWindow) => void) => {
     const window = new Electron.BrowserWindow({
       width: 100,
-      height: 60,
+      height: 100,
       show: false,
       frame: false,
       transparent: true,
@@ -200,91 +366,25 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       },
     });
     window.setAlwaysOnTop(true, "floating");
+    // Transparent margins around the liquid shapes must not swallow clicks.
+    window.setIgnoreMouseEvents(true, { forward: true });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-    window.webContents.on("did-finish-load", onLoad);
+    window.webContents.on("did-finish-load", () => {
+      window.webContents.setZoomFactor(scale());
+      onLoad(window);
+    });
     void window.loadURL(url).catch(() => undefined);
     return window;
-  };
-
-  /**
-   * Windows with fractional display scaling round every setBounds, so re-applying a window's
-   * own size makes it creep larger. Only resize when the size really changes.
-   */
-  const moveWindow = (window: Electron.BrowserWindow, bounds: Electron.Rectangle) => {
-    const current = window.getBounds();
-    if (current.width === bounds.width && current.height === bounds.height) {
-      if (current.x !== bounds.x || current.y !== bounds.y) window.setPosition(bounds.x, bounds.y);
-      return;
-    }
-    window.setBounds(bounds);
-  };
-
-  /** Top of the strip: centred, moved by the user's drag, kept on screen. */
-  const dockTop = (height: number) => {
-    const area = workArea();
-    const centred = area.y + (area.height - height) / 2 + settings.offsetY;
-    return Math.max(area.y, Math.min(area.y + area.height - height, centred));
-  };
-  const placeDock = () => {
-    if (!alive(dock)) return;
-    const area = workArea();
-    const width = Math.min(dockSize.width, area.width);
-    const height = Math.min(dockSize.height, area.height);
-    moveWindow(dock, {
-      x: Math.round(area.x + area.width - width),
-      y: Math.round(dockTop(height)),
-      width,
-      height,
-    });
-  };
-  const placeNotch = () => {
-    if (!alive(notch)) return;
-    const display = Electron.screen.getPrimaryDisplay().bounds;
-    const width = Math.min(notchSize.width, display.width);
-    moveWindow(notch, {
-      x: Math.round(display.x + (display.width - width) / 2),
-      y: display.y,
-      width,
-      height: notchSize.height,
-    });
-  };
-  const placeChat = () => {
-    if (!alive(chat)) return;
-    const area = workArea();
-    // The remembered size, not getSize(): reading it back drifts under display scaling.
-    const currentWidth = settings.chatWidth;
-    const currentHeight = settings.chatHeight;
-    const width = Math.min(currentWidth, area.width - STRIP_WIDTH - CHAT_GAP);
-    const height = Math.min(currentHeight, area.height);
-    const center = dockTop(dockSize.height) + dockSize.height / 2;
-    const y = Math.max(area.y, Math.min(area.y + area.height - height, center - height / 2));
-    moveWindow(chat, {
-      x: Math.round(area.x + area.width - STRIP_WIDTH - CHAT_GAP - width),
-      y: Math.round(y),
-      width,
-      height,
-    });
-  };
-
-  const broadcast = () => {
-    if (alive(dock) && dockLoaded) dock.webContents.send(DOCK_ITEMS_CHANNEL, { items, selected });
-    if (alive(notch) && notchLoaded) {
-      notch.webContents.send(NOTCH_ITEMS_CHANNEL, { items, selected });
-      const wanted = settings.notch && items.length > 0;
-      if (wanted && !notch.isVisible()) notch.showInactive();
-      if (!wanted && notch.isVisible()) notch.hide();
-    }
   };
 
   const ensureOverlays = () => {
     if (!alive(dock)) {
       dockLoaded = false;
-      const window = makeOverlay(buildDockDataUrl(), () => {
+      const window = makeOverlay(buildDockDataUrl(), (loaded) => {
         dockLoaded = true;
-        window.webContents.setZoomFactor(settings.scale);
         broadcast();
-        window.showInactive();
+        loaded.showInactive();
       });
       window.on("closed", () => {
         if (dock === window) dock = null;
@@ -296,7 +396,6 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       notchLoaded = false;
       const window = makeOverlay(buildNotchDataUrl(), () => {
         notchLoaded = true;
-        window.webContents.setZoomFactor(settings.scale);
         broadcast();
       });
       window.on("closed", () => {
@@ -320,27 +419,37 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     if (alive(chat)) chat.webContents.send(DOCK_CHAT_PINNED_CHANNEL, pinned);
   };
 
-  const hideChat = () => {
+  function hideChat() {
+    stopResize();
     if (alive(chat) && chat.isVisible()) chat.hide();
     selected = null;
+    chatTarget = null;
+    broadcast();
+  }
+
+  const showChat = (window: Electron.BrowserWindow) => {
+    placeChat();
+    window.show();
+    window.focus();
+    window.webContents.send(DOCK_CHAT_SHOWN_CHANNEL);
     broadcast();
   };
 
   const createChat = (target: Target | null) => {
     chatLoaded = false;
+    const bounds = chatBounds();
     const window = new Electron.BrowserWindow({
-      width: settings.chatWidth,
-      height: settings.chatHeight,
-      minWidth: 340,
-      minHeight: 360,
+      ...bounds,
       show: false,
       frame: false,
-      resizable: true,
+      transparent: true,
+      backgroundColor: "#00000000",
+      hasShadow: false,
+      resizable: false,
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
-      backgroundColor: "#151517",
       title: "T3 Code",
       webPreferences: {
         preload: environment.preloadPath,
@@ -362,52 +471,39 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
       chatLoaded = true;
       window.webContents.send(DOCK_CHAT_PINNED_CHANNEL, pinned);
     });
-    window.on("resized", () => {
-      const [width, height] = window.getSize();
-      if (width === undefined || height === undefined) return;
-      // Rounding under display scaling reports a pixel or two of change; only a real drag counts.
-      if (Math.abs(width - settings.chatWidth) <= 2 && Math.abs(height - settings.chatHeight) <= 2)
-        return;
-      settings.chatWidth = width;
-      settings.chatHeight = height;
-      saveSettings();
-    });
     window.on("blur", () => {
-      if (!pinned) hideChat();
+      if (!pinned && resize === null) hideChat();
     });
     window.on("closed", () => {
       if (chat !== window) return;
       chat = null;
       chatLoaded = false;
       selected = null;
+      chatTarget = null;
       broadcast();
     });
-    window.once("ready-to-show", () => {
-      window.show();
-      window.focus();
-    });
+    window.once("ready-to-show", () => showChat(window));
     chat = window;
-    placeChat();
     void window.loadURL(chatUrl(target)).catch(() => undefined);
   };
 
   const openChat = (target: Target | null) => {
-    if (target !== null && alive(chat) && chat.isVisible() && selected === keyOf(target)) {
+    if (target !== null && chatVisible() && chatTarget === keyOf(target)) {
       hideChat();
       return;
     }
     selected = target === null ? null : keyOf(target);
-    broadcast();
+    chatTarget = selected;
+    if (target !== null) keep(keyOf(target));
     if (!alive(chat)) {
       createChat(target);
+      broadcast();
       return;
     }
     if (!chatLoaded) void chat.loadURL(chatUrl(target)).catch(() => undefined);
     else if (target === null) chat.webContents.send(DOCK_OPEN_NEW_CHANNEL);
     else chat.webContents.send(DOCK_OPEN_THREAD_CHANNEL, target);
-    placeChat();
-    chat.show();
-    chat.focus();
+    showChat(chat);
   };
 
   const openInMain = (target: Target | null) =>
@@ -421,6 +517,8 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     );
 
   const destroyAll = () => {
+    stopDrag();
+    stopResize();
     for (const window of [dock, notch, chat]) if (alive(window)) window.destroy();
     dock = null;
     notch = null;
@@ -428,6 +526,75 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     dockLoaded = false;
     notchLoaded = false;
     chatLoaded = false;
+  };
+
+  type Follow = { timer: ReturnType<typeof setInterval>; startX: number; startY: number };
+  const follow = (onMove: (dx: number, dy: number) => void, onEnd: () => void): Follow => {
+    const start = Electron.screen.getCursorScreenPoint();
+    // @effect-diagnostics-next-line globalDate:off - wall-clock guard for a gesture driven by Electron callbacks.
+    const startedAt = Date.now();
+    const gesture: Follow = {
+      startX: start.x,
+      startY: start.y,
+      // @effect-diagnostics-next-line globalTimers:off - follows the cursor while the button is held.
+      timer: setInterval(() => {
+        // A lost pointer-up must not leave the gesture running.
+        // @effect-diagnostics-next-line globalDate:off - same guard as above.
+        if (Date.now() - startedAt > 30_000) {
+          onEnd();
+          return;
+        }
+        const point = Electron.screen.getCursorScreenPoint();
+        onMove(point.x - gesture.startX, point.y - gesture.startY);
+      }, 16),
+    };
+    return gesture;
+  };
+
+  let drag: (Follow & { startOffset: number }) | null = null;
+  function stopDrag() {
+    if (drag === null) return;
+    clearInterval(drag.timer);
+    drag = null;
+    const area = workArea();
+    settings.offsetY = Math.round(dockTop() - (area.y + (area.height - dockHeight) / 2));
+    saveSettings();
+  }
+  const startDrag = () => {
+    if (drag !== null) return;
+    const startOffset = settings.offsetY;
+    drag = {
+      ...follow((_dx, dy) => {
+        settings.offsetY = startOffset + dy;
+        placeDock();
+        placeChat();
+      }, stopDrag),
+      startOffset,
+    };
+  };
+
+  let resize: (Follow & { width: number; height: number }) | null = null;
+  function stopResize() {
+    if (resize === null) return;
+    clearInterval(resize.timer);
+    resize = null;
+    saveSettings();
+  }
+  const startResize = () => {
+    if (resize !== null) return;
+    const width = settings.chatWidth;
+    const height = settings.chatHeight;
+    resize = {
+      // The handle is at the bottom-left; the window stays centred on its anchor.
+      ...follow((dx, dy) => {
+        settings.chatWidth = Math.max(340, Math.min(1000, width - dx));
+        settings.chatHeight = Math.max(360, height + dy * 2);
+        placeChat();
+        broadcast();
+      }, stopResize),
+      width,
+      height,
+    };
   };
 
   const fromDock = (event: Electron.IpcMainEvent) =>
@@ -444,81 +611,50 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     if (fromDock(event)) openChat(null);
   };
   const onDockResize = (event: Electron.IpcMainEvent, value: unknown) => {
-    if (!fromDock(event)) return;
-    const next = readSize(value, { maxWidth: 340, maxHeight: 900 });
-    if (next === null) return;
-    dockSize = {
-      width: Math.ceil(next.width * settings.scale),
-      height: Math.ceil(next.height * settings.scale),
-    };
+    if (!fromDock(event) || typeof value !== "object" || value === null) return;
+    const { height } = value as { height?: unknown };
+    if (typeof height !== "number" || !Number.isFinite(height)) return;
+    dockHeight = Math.max(80, Math.min(1200, Math.ceil(height * scale())));
     placeDock();
+    placeChat();
   };
-  const onNotchResize = (event: Electron.IpcMainEvent, value: unknown) => {
-    if (!fromNotch(event)) return;
-    const next = readSize(value, { maxWidth: 480, maxHeight: 600 });
-    if (next === null) return;
-    notchSize = {
-      width: Math.ceil(next.width * settings.scale),
-      height: Math.ceil(next.height * settings.scale),
+  const onAnchors = (event: Electron.IpcMainEvent, value: unknown) => {
+    if (!fromDock(event) || typeof value !== "object" || value === null) return;
+    const next: Record<string, number> = {};
+    for (const [key, y] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof y === "number" && Number.isFinite(y)) next[key] = y;
+    }
+    anchors = next;
+    if (chatVisible() && resize === null && drag === null) placeChat();
+  };
+  const onHit =
+    (window: () => Electron.BrowserWindow | null) =>
+    (event: Electron.IpcMainEvent, inside: unknown) => {
+      const target = window();
+      if (!alive(target) || event.sender.id !== target.webContents.id) return;
+      target.setIgnoreMouseEvents(inside !== true, { forward: true });
     };
-    placeNotch();
-  };
+  const onDockHit = onHit(() => dock);
+  const onNotchHit = onHit(() => notch);
   const onChatControl = (event: Electron.IpcMainEvent, action: unknown) => {
     if (!fromChat(event) || !alive(chat)) return;
     if (action === "pin") setPinned(true);
     else if (action === "unpin") setPinned(false);
     else if (action === "close") hideChat();
+    else if (action === "resize-start") startResize();
+    else if (action === "resize-end") stopResize();
     else if (action === "open-main") {
       const target = targetFromUrl(chat.webContents.getURL());
       hideChat();
       openInMain(target);
     }
   };
-  // Dragging the grip: follow the cursor until the page reports the button released.
-  let drag: { timer: ReturnType<typeof setInterval>; startY: number; startOffset: number } | null =
-    null;
-  const stopDrag = () => {
-    if (drag === null) return;
-    clearInterval(drag.timer);
-    drag = null;
-    const area = workArea();
-    const top = dockTop(dockSize.height);
-    settings.offsetY = Math.round(top - (area.y + (area.height - dockSize.height) / 2));
+
+  const applyScale = (next: number) => {
+    settings.scale = next;
     saveSettings();
-  };
-  const onDockDrag = (event: Electron.IpcMainEvent, phase: unknown) => {
-    if (!fromDock(event)) return;
-    if (phase === "end") {
-      stopDrag();
-      return;
-    }
-    if (phase !== "start" || drag !== null) return;
-    // @effect-diagnostics-next-line globalDate:off - wall-clock guard for a drag driven by Electron callbacks.
-    const startedAt = Date.now();
-    drag = {
-      startY: Electron.screen.getCursorScreenPoint().y,
-      startOffset: settings.offsetY,
-      // @effect-diagnostics-next-line globalTimers:off - follows the cursor while the grip is held.
-      timer: setInterval(() => {
-        if (drag === null) return;
-        // A lost pointer-up must not leave the strip glued to the cursor.
-        // @effect-diagnostics-next-line globalDate:off - same guard as above.
-        if (Date.now() - startedAt > 20_000) {
-          stopDrag();
-          return;
-        }
-        settings.offsetY =
-          drag.startOffset + (Electron.screen.getCursorScreenPoint().y - drag.startY);
-        placeDock();
-        placeChat();
-      }, 16),
-    };
-  };
-  const applyScale = (scale: number) => {
-    settings.scale = scale;
-    saveSettings();
-    if (alive(dock)) dock.webContents.setZoomFactor(scale);
-    if (alive(notch)) notch.webContents.setZoomFactor(scale);
+    for (const window of [dock, notch]) if (alive(window)) window.webContents.setZoomFactor(next);
+    placeAll();
     broadcast();
   };
   const onDockMenu = (event: Electron.IpcMainEvent) => {
@@ -534,7 +670,20 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
         })),
       },
       {
-        label: "Pokazuj notch u góry",
+        label: "Falowanie kształtów",
+        submenu: MOTIONS.map((option) => ({
+          label: option.label,
+          type: "radio" as const,
+          checked: settings.motion === option.value,
+          click: () => {
+            settings.motion = option.value;
+            saveSettings();
+            broadcast();
+          },
+        })),
+      },
+      {
+        label: "Pokazuj kroplę u góry",
         type: "checkbox",
         checked: settings.notch,
         click: () => {
@@ -559,26 +708,31 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
           settings.chatWidth = DEFAULT_SETTINGS.chatWidth;
           settings.chatHeight = DEFAULT_SETTINGS.chatHeight;
           saveSettings();
-          if (alive(chat)) chat.setSize(settings.chatWidth, settings.chatHeight);
           placeChat();
+          broadcast();
         },
       },
     ]).popup({ window: dock });
   };
-  const onDisplayChange = () => {
-    placeDock();
-    placeNotch();
-    placeChat();
+  const onItemMenu = (event: Electron.IpcMainEvent, target: unknown) => {
+    if (!fromDock(event) || !alive(dock) || !isTarget(target)) return;
+    Electron.Menu.buildFromTemplate([
+      { label: "Otwórz obok paska", click: () => openChat(target) },
+      { label: "Otwórz w głównym oknie T3", click: () => openInMain(target) },
+      { type: "separator" },
+      { label: "Usuń z paska", click: () => unkeep(keyOf(target)) },
+    ]).popup({ window: dock });
   };
+  const onDisplayChange = () => placeAll();
+  const onPowerChange = () => broadcast();
 
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
       channel: DOCK_PUBLISH_CHANNEL,
-      payload: Schema.Array(DockItem),
+      payload: DockPublish,
       result: Schema.Void,
       handler: (next, event) =>
         Effect.sync(() => {
-          items = next.slice(0, MAX_ITEMS);
           // The overlays must not keep the app alive once the window that feeds them is gone.
           if (event !== undefined && publisherId !== event.sender.id) {
             const senderId = event.sender.id;
@@ -588,39 +742,53 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
               publisherId = null;
               destroyAll();
             });
+            sendKept();
           }
+          reported = new Map(next.items.map((item) => [keyOf(item), item]));
+          refreshKept(new Set(next.liveEnvironmentIds));
           ensureOverlays();
           broadcast();
         }),
     }),
   );
 
-  Electron.ipcMain.on(DOCK_ACTIVATE_CHANNEL, onActivate);
-  Electron.ipcMain.on(NOTCH_ACTIVATE_CHANNEL, onActivate);
-  Electron.ipcMain.on(DOCK_NEW_CHANNEL, onNew);
-  Electron.ipcMain.on(DOCK_RESIZE_CHANNEL, onDockResize);
-  Electron.ipcMain.on(NOTCH_RESIZE_CHANNEL, onNotchResize);
-  Electron.ipcMain.on(DOCK_CHAT_CONTROL_CHANNEL, onChatControl);
-  Electron.ipcMain.on(DOCK_DRAG_CHANNEL, onDockDrag);
-  Electron.ipcMain.on(DOCK_MENU_CHANNEL, onDockMenu);
+  const listeners: ReadonlyArray<[string, (event: Electron.IpcMainEvent, value: unknown) => void]> =
+    [
+      [DOCK_ACTIVATE_CHANNEL, onActivate],
+      [NOTCH_ACTIVATE_CHANNEL, onActivate],
+      [DOCK_NEW_CHANNEL, onNew],
+      [DOCK_RESIZE_CHANNEL, onDockResize],
+      [DOCK_ANCHORS_CHANNEL, onAnchors],
+      [DOCK_HIT_CHANNEL, onDockHit],
+      [NOTCH_HIT_CHANNEL, onNotchHit],
+      [DOCK_CHAT_CONTROL_CHANNEL, onChatControl],
+      [
+        DOCK_DRAG_CHANNEL,
+        (event, phase) => {
+          if (!fromDock(event)) return;
+          if (phase === "start") startDrag();
+          else stopDrag();
+        },
+      ],
+      [DOCK_MENU_CHANNEL, onDockMenu],
+      [DOCK_ITEM_MENU_CHANNEL, onItemMenu],
+    ];
+  for (const [channel, listener] of listeners) Electron.ipcMain.on(channel, listener);
   Electron.screen.on("display-metrics-changed", onDisplayChange);
   Electron.screen.on("display-added", onDisplayChange);
   Electron.screen.on("display-removed", onDisplayChange);
+  Electron.powerMonitor.on("on-battery", onPowerChange);
+  Electron.powerMonitor.on("on-ac", onPowerChange);
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
-      Electron.ipcMain.removeListener(DOCK_ACTIVATE_CHANNEL, onActivate);
-      Electron.ipcMain.removeListener(NOTCH_ACTIVATE_CHANNEL, onActivate);
-      Electron.ipcMain.removeListener(DOCK_NEW_CHANNEL, onNew);
-      Electron.ipcMain.removeListener(DOCK_RESIZE_CHANNEL, onDockResize);
-      Electron.ipcMain.removeListener(NOTCH_RESIZE_CHANNEL, onNotchResize);
-      Electron.ipcMain.removeListener(DOCK_CHAT_CONTROL_CHANNEL, onChatControl);
-      Electron.ipcMain.removeListener(DOCK_DRAG_CHANNEL, onDockDrag);
-      Electron.ipcMain.removeListener(DOCK_MENU_CHANNEL, onDockMenu);
-      stopDrag();
+      for (const [channel, listener] of listeners)
+        Electron.ipcMain.removeListener(channel, listener);
       Electron.screen.removeListener("display-metrics-changed", onDisplayChange);
       Electron.screen.removeListener("display-added", onDisplayChange);
       Electron.screen.removeListener("display-removed", onDisplayChange);
+      Electron.powerMonitor.removeListener("on-battery", onPowerChange);
+      Electron.powerMonitor.removeListener("on-ac", onPowerChange);
       destroyAll();
     }),
   );

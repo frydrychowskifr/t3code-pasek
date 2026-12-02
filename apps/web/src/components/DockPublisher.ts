@@ -40,6 +40,7 @@ const ORDER: Record<DesktopDockItem["status"], number> = {
   preparing: 2,
   waiting: 3,
   done: 4,
+  idle: 5,
 };
 
 const AGENT_NAMES: Record<string, string> = {
@@ -73,6 +74,9 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
   if (!dock) return () => {};
 
   const perEnvironment = new Map<EnvironmentId, ReadonlyArray<DesktopDockItem>>();
+  const liveEnvironments = new Set<EnvironmentId>();
+  // Conversations the desktop host keeps on the strip; they stay listed while idle.
+  let kept = new Set<string>();
   const watched = new Map<EnvironmentId, () => void>();
   let lastSent = "";
   let scheduled = false;
@@ -82,10 +86,11 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
     const items = [...perEnvironment.values()]
       .flat()
       .sort((a, b) => ORDER[a.status] - ORDER[b.status]);
-    const serialized = JSON.stringify(items);
+    const payload = { items, liveEnvironmentIds: [...liveEnvironments] };
+    const serialized = JSON.stringify(payload);
     if (serialized === lastSent) return;
     lastSent = serialized;
-    void dock.publish(items).catch(() => undefined);
+    void dock.publish(payload).catch(() => undefined);
   };
   const schedule = () => {
     if (scheduled) return;
@@ -97,6 +102,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
     const shell = registry.get(environmentShell.stateValueAtom(environmentId));
     if (shell.status !== "live" || Option.isNone(shell.snapshot)) {
       perEnvironment.delete(environmentId);
+      liveEnvironments.delete(environmentId);
       schedule();
       return;
     }
@@ -105,6 +111,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
+    liveEnvironments.add(environmentId);
     const items: Array<DesktopDockItem> = [];
     for (const raw of shell.snapshot.value.threads) {
       if (raw.archivedAt != null) continue;
@@ -125,6 +132,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       } else if (SHOWN.has(resolved as DesktopDockItem["status"])) {
         status = resolved as DesktopDockItem["status"];
       }
+      if (status === null && kept.has(`${environmentId}/${raw.id}`)) status = "idle";
       if (status === null) continue;
       const agent = classifyAgent(thread.providerInstanceId, thread.modelSelection);
       items.push({ environmentId, threadId: raw.id, title: thread.title, status, ...agent });
@@ -165,6 +173,10 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
   const stopEnvironments = registry.subscribe(environmentSummaries.environmentIdsAtom, sync, {
     immediate: true,
   });
+  const stopKept = dock.onKept((keys) => {
+    kept = new Set(keys);
+    for (const environmentId of watched.keys()) collect(environmentId);
+  });
   const stopOpen = dock.onOpenThread(({ environmentId, threadId }) => {
     void router.navigate({
       to: "/$environmentId/$threadId",
@@ -174,6 +186,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
 
   return () => {
     stopEnvironments();
+    stopKept();
     stopOpen();
     for (const stop of watched.values()) stop();
     watched.clear();

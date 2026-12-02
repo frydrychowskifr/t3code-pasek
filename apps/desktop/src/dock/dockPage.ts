@@ -1,9 +1,23 @@
 /**
- * Page inside the dock window: a strip of animated agent icons plus a new-thread button.
- * Hovering an icon widens the window to show a label beside it. Inline CSS and script so it
- * loads from a data URL under a strict CSP.
+ * Page inside the dock window: a liquid strip melting out of the right screen edge, with
+ * agent icons, a new-chat button and a grip. When the chat window is open, a liquid neck
+ * joins the strip to it. The window is wider than the strip and lets clicks through
+ * wherever nothing is drawn.
  */
 import { AGENT_ICON_CSS, AGENT_ICON_SCRIPT } from "./agentIcon.ts";
+import { LIQUID_SCRIPT, LIQUID_SVG_DEFS } from "./liquid.ts";
+
+/** Layout in CSS px; the desktop module uses the same numbers to size and place windows. */
+export const DOCK_LAYOUT = {
+  windowWidth: 340,
+  body: 62,
+  neck: 34,
+  pad: 44,
+  inner: 12,
+  grip: 18,
+  slot: 52,
+  plus: 46,
+} as const;
 
 const html = String.raw`<!doctype html>
 <html lang="pl">
@@ -15,88 +29,120 @@ const html = String.raw`<!doctype html>
     >
     <meta name="color-scheme" content="dark">
     <style>
-      html, body { margin: 0; background: transparent; overflow: hidden; }
+      html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
       body {
         font: 13px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
         color: #f2f2f3;
         user-select: none;
       }
-      #wrap { position: absolute; top: 0; right: 0; display: flex; align-items: flex-start; }
+      svg.goo { position: absolute; inset: 0; width: 100%; height: 100%; }
+      #items { position: absolute; inset: 0; }
+      .slot { position: absolute; width: 36px; height: 36px; cursor: pointer; }
+      .slot .agent { position: absolute; inset: 0; }
+      .slot.selected::before {
+        content: ""; position: absolute; left: -11px; top: 8px;
+        width: 3px; height: 20px; border-radius: 2px; background: #ffffff;
+      }
+      .plus {
+        position: absolute; box-sizing: border-box; width: 36px; height: 36px;
+        border-radius: 11px; border: 1px dashed #4a4a52; color: #c9c9cf;
+        display: grid; place-items: center; font-size: 20px; cursor: pointer;
+      }
+      .plus:hover { border-color: #8a8a92; color: #ffffff; }
+      .grip {
+        position: absolute; width: 36px; height: 14px; cursor: grab;
+        display: flex; flex-direction: column; justify-content: center; gap: 3px;
+      }
+      .grip i { display: block; height: 2px; border-radius: 1px; background: #4a4a52; margin: 0 8px; }
+      .grip:hover i { background: #8a8a92; }
       #label {
-        display: none;
-        margin-right: 8px;
-        max-width: 230px;
-        padding: 7px 10px;
-        background: #0e0e0f;
-        border: 1px solid #2c2c31;
-        border-radius: 10px;
-        pointer-events: none;
+        position: absolute; display: none; max-width: 220px; padding: 7px 10px;
+        background: #000000; border-radius: 12px; pointer-events: none;
       }
       #label .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #label .s { color: #9a9aa2; font-size: 12px; }
       #label.attention .s { color: #f0a531; }
       #label.failed .s { color: #ef5b5b; }
       #label.done .s { color: #3fb97a; }
-      #strip {
-        box-sizing: border-box;
-        width: 62px;
-        padding: 12px 0;
-        background: #0e0e0f;
-        border: 1px solid #2c2c31;
-        border-right: none;
-        border-radius: 16px 0 0 16px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 12px;
-      }
-      .slot { position: relative; cursor: pointer; }
-      .slot.selected::before {
-        content: ""; position: absolute; left: -12px; top: 8px;
-        width: 3px; height: 20px; border-radius: 2px; background: #ffffff;
-      }
-      .plus {
-        box-sizing: border-box; width: 36px; height: 36px; border-radius: 11px;
-        border: 1px dashed #4a4a52; color: #c9c9cf; display: grid; place-items: center;
-        font-size: 20px; cursor: pointer;
-      }
-      .plus:hover { border-color: #8a8a92; color: #ffffff; }
-      .grip {
-        width: 36px; height: 14px; margin-top: -4px; cursor: grab;
-        display: flex; flex-direction: column; justify-content: center; gap: 3px;
-      }
-      .grip i { display: block; height: 2px; border-radius: 1px; background: #4a4a52; margin: 0 8px; }
-      .grip:hover i { background: #8a8a92; }
-      .grip:active { cursor: grabbing; }
       ${AGENT_ICON_CSS}
     </style>
   </head>
   <body>
-    <div id="wrap">
-      <div id="label"><div class="t"></div><div class="s"></div></div>
-      <div id="strip" role="list" aria-label="Wątki w toku"></div>
-    </div>
+    <svg class="goo" id="svg">
+      ${LIQUID_SVG_DEFS}
+      <clipPath id="clip"><rect id="clipRect" x="0" y="0" width="100%" height="100%"/></clipPath>
+      <g clip-path="url(#clip)"><g id="shapes" filter="url(#goo)" fill="#000000"></g></g>
+    </svg>
+    <div id="items"></div>
+    <div id="label"><div class="t"></div><div class="s"></div></div>
     <script>
       ${AGENT_ICON_SCRIPT}
-      const wrap = document.getElementById("wrap");
-      const strip = document.getElementById("strip");
+      ${LIQUID_SCRIPT}
+      const L = ${JSON.stringify(DOCK_LAYOUT)};
+      const shapes = document.getElementById("shapes");
+      const itemsEl = document.getElementById("items");
       const label = document.getElementById("label");
+      const clipRect = document.getElementById("clipRect");
       const keyOf = (item) => item.environmentId + "/" + item.threadId;
-      let state = { items: [], selected: null };
-      let hovered = null;
+      const edge = svgEl("rect", shapes);
+      const body = svgEl("rect", shapes);
+      const wall = svgEl("rect", shapes);
+      const neck = svgEl("rect", shapes);
+      const BLOBS = [
+        { fy: 0.06, r: 13, speed: 0.0010, amp: 6 },
+        { fy: 0.34, r: 9, speed: 0.0013, amp: 6 },
+        { fy: 0.62, r: 12, speed: 0.0008, amp: 6 },
+        { fy: 0.95, r: 10, speed: 0.0012, amp: 5 },
+      ].map((blob, i) => ({ ...blob, phase: i * 1.7, el: svgEl("circle", shapes) }));
 
-      const requestSize = () => {
-        requestAnimationFrame(() => {
-          const box = wrap.getBoundingClientRect();
-          window.t3Dock.resize({ width: box.width, height: box.height });
-        });
+      let state = { items: [], selected: null, chat: null, motion: true };
+      let anchors = {};
+      let hovered = null;
+      let hitInside = false;
+
+      const W = () => window.innerWidth;
+      const bodyHeight = () => L.inner + L.grip + state.items.length * L.slot + L.plus + L.inner;
+      const lively = () =>
+        state.items.some((item) => !["idle", "done", "failed", "limited"].includes(item.status));
+
+      const render = (now) => {
+        const w = W();
+        const top = L.pad;
+        const h = Liquid.value("height");
+        const x = w - L.body;
+        setAttrs(edge, { x: w - 1, y: top - 34, width: 60, height: h + 68 });
+        setAttrs(body, { x, y: top, width: L.body + 40, height: h, rx: 26 });
+        for (const blob of BLOBS) {
+          const d = drift(now, blob.speed, blob.phase, blob.amp);
+          setAttrs(blob.el, {
+            cx: x + 4 + d.x,
+            cy: top + blob.fy * h + d.y,
+            r: Math.max(0, blob.r + d.r),
+          });
+        }
+        // The neck to the chat window melts into an invisible wall at the chat's edge.
+        const open = Liquid.value("open");
+        const chatEdge = x - L.neck;
+        setAttrs(clipRect, { x: chatEdge, width: w - chatEdge });
+        const neckY = Liquid.value("neckY");
+        if (open > 0.02 && state.chat) {
+          setAttrs(neck, {
+            x: chatEdge - 10, y: neckY - 15 * open, width: L.neck + 30, height: 30 * open, rx: 12,
+          });
+          setAttrs(wall, {
+            x: chatEdge - 40, y: state.chat.top + 22, width: 40,
+            height: Math.max(0, state.chat.bottom - state.chat.top - 44),
+          });
+        } else {
+          setAttrs(neck, { width: 0, height: 0 });
+          setAttrs(wall, { width: 0, height: 0 });
+        }
       };
 
-      const showLabel = (item, slot) => {
+      const showLabel = (item, y) => {
         hovered = item ? keyOf(item) : null;
         if (!item) {
           label.style.display = "none";
-          requestSize();
           return;
         }
         label.querySelector(".t").textContent = item.title || "Bez tytułu";
@@ -106,58 +152,121 @@ const html = String.raw`<!doctype html>
           : ["failed", "limited"].includes(item.status) ? "failed"
           : item.status === "done" ? "done" : "";
         label.style.display = "block";
-        label.style.marginTop = Math.max(0, slot.offsetTop - 2) + "px";
-        requestSize();
+        label.style.right = (L.body + 18) + "px";
+        label.style.top = Math.max(0, y - 4) + "px";
       };
 
-      const grip = document.createElement("div");
-      grip.className = "grip";
-      grip.title = "Przeciągnij, żeby przesunąć pasek";
-      grip.append(document.createElement("i"), document.createElement("i"));
-      grip.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        grip.setPointerCapture(event.pointerId);
-        window.t3Dock.drag("start");
-      });
-      const endDrag = () => window.t3Dock.drag("end");
-      grip.addEventListener("pointerup", endDrag);
-      grip.addEventListener("lostpointercapture", endDrag);
-      document.addEventListener("contextmenu", (event) => {
-        event.preventDefault();
-        window.t3Dock.menu();
-      });
+      const place = (el, y) => {
+        el.style.left = (W() - L.body + 13) + "px";
+        el.style.top = y + "px";
+      };
 
-      const render = () => {
-        strip.replaceChildren(grip);
+      const buildItems = () => {
+        itemsEl.replaceChildren();
+        const grip = document.createElement("div");
+        grip.className = "grip";
+        grip.title = "Przeciągnij, żeby przesunąć pasek";
+        grip.append(document.createElement("i"), document.createElement("i"));
+        grip.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          grip.setPointerCapture(event.pointerId);
+          window.t3Dock.drag("start");
+        });
+        const endDrag = () => window.t3Dock.drag("end");
+        grip.addEventListener("pointerup", endDrag);
+        grip.addEventListener("lostpointercapture", endDrag);
+        place(grip, L.pad + L.inner);
+        itemsEl.append(grip);
+
+        let y = L.pad + L.inner + L.grip;
+        anchors = {};
         for (const item of state.items) {
           const slot = document.createElement("div");
           slot.className = "slot" + (keyOf(item) === state.selected ? " selected" : "");
-          slot.setAttribute("role", "listitem");
           slot.setAttribute("aria-label", item.title + ", " + (LABELS[item.status] || ""));
           slot.append(agentIcon(item.agent, item.status, false));
-          slot.addEventListener("mouseenter", () => showLabel(item, slot));
+          const slotY = y + 8;
+          place(slot, slotY);
+          anchors[keyOf(item)] = slotY + 18;
+          slot.addEventListener("mouseenter", () => showLabel(item, slotY));
           slot.addEventListener("mouseleave", () => showLabel(null));
           slot.addEventListener("click", () =>
             window.t3Dock.activate({ environmentId: item.environmentId, threadId: item.threadId }),
           );
-          strip.append(slot);
+          slot.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            window.t3Dock.itemMenu({ environmentId: item.environmentId, threadId: item.threadId });
+          });
+          itemsEl.append(slot);
+          y += L.slot;
         }
         const plus = document.createElement("div");
         plus.className = "plus";
         plus.textContent = "+";
         plus.title = "Nowa rozmowa";
         plus.addEventListener("click", () => window.t3Dock.newThread());
-        strip.append(plus);
+        place(plus, y + 6);
+        anchors["new"] = y + 6 + 18;
+        itemsEl.append(plus);
         if (hovered !== null && !state.items.some((item) => keyOf(item) === hovered)) {
           showLabel(null);
         }
-        requestSize();
+        window.t3Dock.anchors(anchors);
       };
 
-      window.t3Dock.onItems((next) => {
-        state = next;
-        render();
+      // Clicks pass through the window except over the strip and the label.
+      const isInside = (x, y) => {
+        const top = L.pad - 6;
+        const bottom = L.pad + Liquid.value("height") + 6;
+        if (x >= W() - L.body - 10 && y >= top && y <= bottom) return true;
+        if (label.style.display === "block") {
+          const box = label.getBoundingClientRect();
+          return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+        }
+        return false;
+      };
+      const setHit = (inside) => {
+        if (inside === hitInside) return;
+        hitInside = inside;
+        window.t3Dock.hit(inside);
+      };
+      document.addEventListener("mousemove", (event) => setHit(isInside(event.clientX, event.clientY)));
+      document.addEventListener("mouseleave", () => {
+        setHit(false);
+        showLabel(null);
       });
+      document.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        window.t3Dock.menu();
+      });
+
+      Liquid.setLively(lively);
+      Liquid.spring("height", bodyHeight(), 0.14, 0.7);
+      Liquid.spring("open", 0, 0.18, 0.68);
+      Liquid.spring("neckY", 0, 0.2, 0.7);
+      Liquid.setRender(render);
+
+      const requestSize = () =>
+        window.t3Dock.resize({ width: W(), height: bodyHeight() + 2 * L.pad });
+
+      window.t3Dock.onState((next) => {
+        const countChanged = next.items.length !== state.items.length;
+        state = next;
+        Liquid.setMotion(next.motion !== false);
+        Liquid.spring("height", bodyHeight(), 0.14, 0.7);
+        buildItems();
+        const anchorKey = state.chat ? (state.selected ?? "new") : null;
+        if (anchorKey !== null && anchors[anchorKey] !== undefined) {
+          const neckY = Liquid.spring("neckY", anchors[anchorKey]);
+          // Opening grows the neck in place rather than sliding it from the last spot.
+          if (Liquid.value("open") < 0.05) neckY.v = anchors[anchorKey];
+        }
+        Liquid.spring("open", state.chat ? 1 : 0, 0.18, 0.68);
+        if (countChanged) requestSize();
+        Liquid.wake();
+      });
+      requestSize();
     </script>
   </body>
 </html>`;

@@ -16,6 +16,23 @@ export function MiniChatControls() {
     <>
       {/* The window has no frame: this top strip is where it can be dragged from. */}
       <div className="fixed inset-x-0 top-0 z-[60] h-2 [-webkit-app-region:drag]" />
+      {/* A transparent window cannot be resized from its edges on Windows: this corner can. */}
+      <div
+        role="separator"
+        aria-label={gt("Resize chat window")}
+        className="fixed bottom-0 left-0 z-[61] size-5 cursor-nesw-resize [-webkit-app-region:no-drag]"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          dock.miniChatControl("resize-start");
+        }}
+        onPointerUp={() => dock.miniChatControl("resize-end")}
+        onLostPointerCapture={() => dock.miniChatControl("resize-end")}
+      >
+        <svg viewBox="0 0 20 20" className="size-5 text-muted-foreground/60" aria-hidden>
+          <path d="M5 9v6h6M5 15l7-7" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </div>
       <div className="fixed right-2 top-2 z-[61] flex items-center gap-0.5 rounded-lg border border-border bg-popover/95 p-0.5 shadow-sm">
         <button
           type="button"

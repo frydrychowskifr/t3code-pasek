@@ -18,6 +18,8 @@ export const AGENT_ICON_CSS = String.raw`
   .st-working, .st-preparing { animation: a-bob 1.4s ease-in-out infinite; }
   .st-working .eyes, .st-preparing .eyes { animation: a-look 2.4s ease-in-out infinite; }
   .st-working .eye, .st-preparing .eye, .st-waiting .eye { animation: a-blink 3.2s infinite; }
+  .st-idle .eye { animation: a-blink 5s infinite; }
+  .st-idle { opacity: .85; }
   .st-approval, .st-input, .st-request {
     animation: a-hop 1.1s ease-in-out infinite; outline:2px solid #f0a531; outline-offset:2px; }
   .st-approval .eye, .st-input .eye, .st-request .eye { height:12px; }
@@ -64,5 +66,6 @@ export const AGENT_ICON_SCRIPT = String.raw`
     failed: "błąd",
     limited: "limit użycia",
     done: "skończył",
+    idle: "gotowy, czeka na wiadomość",
   };
 `;

@@ -128,7 +128,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
   dock: {
-    publish: (items) => ipcRenderer.invoke(IpcChannels.DOCK_PUBLISH_CHANNEL, items),
+    publish: (state) => ipcRenderer.invoke(IpcChannels.DOCK_PUBLISH_CHANNEL, state),
+    onKept: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, keys: unknown) => {
+        if (Array.isArray(keys)) listener(keys.filter((key) => typeof key === "string"));
+      };
+      ipcRenderer.on(IpcChannels.DOCK_KEPT_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_KEPT_CHANNEL, handler);
+    },
     onOpenThread: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
         if (typeof target !== "object" || target === null) return;
@@ -154,6 +161,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         listener(pinned === true);
       ipcRenderer.on(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
+    },
+    onMiniChatShown: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on(IpcChannels.DOCK_CHAT_SHOWN_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_CHAT_SHOWN_CHANNEL, handler);
     },
   },
   onTrackpadScrollBegin: (listener) => {

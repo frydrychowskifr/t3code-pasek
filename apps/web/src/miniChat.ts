@@ -10,6 +10,44 @@ import { primaryEnvironmentIdAtom } from "./state/primaryEnvironment";
 
 export const isMiniChatWindow = (): boolean => window.desktopBridge?.dock?.isMiniChat === true;
 
+const MINI_CHAT_CSS = `
+  html.mini-chat, html.mini-chat body { background: transparent !important; }
+  html.mini-chat #root {
+    position: fixed; inset: 0; overflow: hidden; transform: translateZ(0);
+    background: var(--background, #000); border-radius: 20px; clip-path: inset(0 round 20px);
+  }
+  html.mini-chat.mini-chat-enter #root { animation: mini-chat-pour 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.08); }
+  @keyframes mini-chat-pour {
+    from { clip-path: inset(46% 0 46% 100% round 20px); }
+    to { clip-path: inset(0 round 20px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html.mini-chat.mini-chat-enter #root { animation: none; }
+  }
+`;
+
+/** The chat window is transparent: the app becomes a rounded panel that pours out of the dock. */
+export function startMiniChatChrome(): () => void {
+  const dock = window.desktopBridge?.dock;
+  if (!dock) return () => {};
+  const root = document.documentElement;
+  root.classList.add("mini-chat");
+  const style = document.createElement("style");
+  style.textContent = MINI_CHAT_CSS;
+  document.head.append(style);
+  const stopShown = dock.onMiniChatShown(() => {
+    root.classList.remove("mini-chat-enter");
+    // Reading layout restarts the animation on every show.
+    void root.offsetWidth;
+    root.classList.add("mini-chat-enter");
+  });
+  return () => {
+    stopShown();
+    style.remove();
+    root.classList.remove("mini-chat", "mini-chat-enter");
+  };
+}
+
 /** Follows the dock's requests to show another thread, or a new one, in this window. */
 export function startMiniChatNavigation(router: AnyRouter): () => void {
   const dock = window.desktopBridge?.dock;

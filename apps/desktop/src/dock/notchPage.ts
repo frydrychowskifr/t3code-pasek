@@ -1,8 +1,13 @@
 /**
- * Page inside the notch window at the top of the screen: the most urgent thread in one line,
- * expanding on hover into the full list. Inline CSS and script for a strict CSP data URL.
+ * Page inside the notch window: a liquid drop hanging from the top screen edge. At rest it
+ * is a small drop; when a thread works, needs you or just finished it spreads into a line
+ * of text; hovering opens the list of dock conversations. A thread that starts waiting on
+ * you makes the drop drip. Clicks pass through wherever nothing is drawn.
  */
 import { AGENT_ICON_CSS, AGENT_ICON_SCRIPT } from "./agentIcon.ts";
+import { LIQUID_SCRIPT, LIQUID_SVG_DEFS } from "./liquid.ts";
+
+export const NOTCH_LAYOUT = { windowWidth: 520, windowHeight: 440 } as const;
 
 const html = String.raw`<!doctype html>
 <html lang="pl">
@@ -14,57 +19,72 @@ const html = String.raw`<!doctype html>
     >
     <meta name="color-scheme" content="dark">
     <style>
-      html, body { margin: 0; background: transparent; overflow: hidden; }
+      html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
       body {
         font: 13px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
         color: #f2f2f3;
         user-select: none;
       }
-      #notch {
+      svg.goo { position: absolute; inset: 0; width: 100%; height: 100%; }
+      #content {
         position: absolute; top: 0; left: 50%; transform: translateX(-50%);
-        box-sizing: border-box; min-width: 300px; max-width: 460px;
-        background: #0e0e0f; border: 1px solid #2c2c31; border-top: none;
-        border-radius: 0 0 16px 16px; padding: 7px 14px 8px;
+        box-sizing: border-box; padding: 7px 16px 0; overflow: hidden;
       }
-      .line { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-      .line .msg { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .line .msg b { font-weight: 600; }
+      .line { display: flex; align-items: center; gap: 9px; height: 24px; cursor: pointer; white-space: nowrap; }
+      .line .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .line b { font-weight: 600; }
       .attention { color: #f0a531; }
       .failed { color: #ef5b5b; }
       .done { color: #3fb97a; }
-      .count { color: #9a9aa2; font-size: 12px; white-space: nowrap; }
-      #list { display: none; margin-top: 8px; padding-top: 6px; border-top: 1px solid #2c2c31; }
-      #notch.open #list { display: block; }
-      #list .line { padding: 5px 4px; border-radius: 8px; }
-      #list .line:hover { background: #222226; }
-      #list .title { color: #9a9aa2; font-size: 12px; }
+      .count { color: #9a9aa2; font-size: 12px; }
+      .list .line { height: 40px; padding: 0 6px; border-radius: 10px; }
+      .list .line:hover { background: #1c1c1f; }
+      .list .title { color: #9a9aa2; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+      .fade { transition: opacity .18s ease; }
+      #measure { position: absolute; visibility: hidden; white-space: nowrap; }
       ${AGENT_ICON_CSS}
     </style>
   </head>
   <body>
-    <div id="notch">
-      <div class="line" id="top"></div>
-      <div id="list"></div>
-    </div>
+    <svg class="goo">
+      ${LIQUID_SVG_DEFS}
+      <g id="shapes" filter="url(#goo)" fill="#000000"></g>
+    </svg>
+    <div id="content" class="fade"></div>
+    <div id="measure"></div>
     <script>
       ${AGENT_ICON_SCRIPT}
-      const notch = document.getElementById("notch");
-      const list = document.getElementById("list");
-      let items = [];
+      ${LIQUID_SCRIPT}
+      const shapes = document.getElementById("shapes");
+      const content = document.getElementById("content");
+      const measure = document.getElementById("measure");
+      const edge = svgEl("rect", shapes);
+      const body = svgEl("rect", shapes);
+      const drop = svgEl("circle", shapes);
+      const BLOBS = [
+        { fx: -0.42, fy: 0.62, r: 10, speed: 0.0011, amp: 4 },
+        { fx: 0.4, fy: 0.78, r: 8, speed: 0.0014, amp: 5 },
+        { fx: 0.04, fy: 1.0, r: 7, speed: 0.0009, amp: 3 },
+      ].map((blob, i) => ({ ...blob, phase: i * 2.1, el: svgEl("circle", shapes) }));
 
+      const ATTENTION = ["approval", "input", "request"];
+      const ACTIVE = ["approval", "input", "request", "preparing", "working", "waiting"];
+      const keyOf = (item) => item.environmentId + "/" + item.threadId;
+      let items = [];
+      let previous = new Map();
+      let finished = null;
+      let finishedTimer = 0;
+      let hovering = false;
+      let hitInside = false;
+      let mode = "drop";
+
+      const W = () => window.innerWidth;
       const tone = (status) =>
-        ["approval", "input", "request"].includes(status) ? "attention"
+        ATTENTION.includes(status) ? "attention"
         : ["failed", "limited"].includes(status) ? "failed"
         : status === "done" ? "done" : "";
 
-      const requestSize = () => {
-        requestAnimationFrame(() => {
-          const box = notch.getBoundingClientRect();
-          window.t3Notch.resize({ width: box.width, height: box.height });
-        });
-      };
-
-      const lineFor = (item, withTitle) => {
+      const lineFor = (item, withTitle, statusText) => {
         const line = document.createElement("div");
         line.className = "line";
         line.append(agentIcon(item.agent, item.status, true));
@@ -73,8 +93,8 @@ const html = String.raw`<!doctype html>
         const name = document.createElement("b");
         name.textContent = item.agentName;
         const state = document.createElement("span");
-        state.className = tone(item.status);
-        state.textContent = " " + (LABELS[item.status] || "");
+        state.className = statusText ? "done" : tone(item.status);
+        state.textContent = " " + (statusText || LABELS[item.status] || "");
         msg.append(name, state);
         if (withTitle) {
           const title = document.createElement("div");
@@ -89,34 +109,128 @@ const html = String.raw`<!doctype html>
         return line;
       };
 
-      const render = () => {
-        const first = items[0];
-        const head = lineFor(first, false);
-        head.id = "top";
-        const rest = items.length - 1;
-        if (rest > 0) {
-          const count = document.createElement("div");
-          count.className = "count";
-          count.textContent = "+" + rest + " w toku";
-          head.append(count);
-        }
-        document.getElementById("top").replaceWith(head);
-        list.replaceChildren(...items.map((item) => lineFor(item, true)));
-        requestSize();
+      /** The one thing worth saying: needs-you, then errors, then work, then a fresh finish. */
+      const headline = () => {
+        const pick = (statuses) => items.find((item) => statuses.includes(item.status));
+        const item =
+          pick(ATTENTION) || pick(["failed", "limited"]) || pick(["working", "preparing", "waiting"]);
+        if (item) return { item, text: null };
+        if (finished) return { item: finished, text: "skończył" };
+        return null;
       };
 
-      notch.addEventListener("mouseenter", () => {
-        if (items.length > 1) notch.classList.add("open");
-        requestSize();
+      const render = (now) => {
+        const w = W();
+        const width = Liquid.value("w");
+        const dripping = Liquid.value("drip");
+        const height = Liquid.value("h") + Math.max(0, dripping);
+        const cx = w / 2;
+        setAttrs(edge, { x: cx - width / 2 - 46, y: -60, width: width + 92, height: 61 });
+        setAttrs(body, {
+          x: cx - width / 2, y: -26, width, height: height + 26,
+          rx: Math.min(22, (height + 26) / 2, width / 2),
+        });
+        setAttrs(drop, {
+          cx, cy: height + 4 + dripping * 0.6, r: Math.max(0, Math.min(9, dripping * 0.9)),
+        });
+        for (const blob of BLOBS) {
+          const d = drift(now, blob.speed, blob.phase, blob.amp);
+          setAttrs(blob.el, {
+            cx: cx + blob.fx * width + d.x,
+            cy: blob.fy * Liquid.value("h") + d.y * 0.6,
+            r: Math.max(0, blob.r + d.r),
+          });
+        }
+        content.style.width = width + "px";
+        content.style.height = Math.max(0, Liquid.value("h") - 2) + "px";
+      };
+
+      const layout = () => {
+        const head = headline();
+        const nextMode = hovering && items.length > 0 ? "list" : head ? "line" : "drop";
+        mode = nextMode;
+        content.replaceChildren();
+        let width = 46;
+        let height = 26;
+        if (mode === "line") {
+          const line = lineFor(head.item, false, head.text);
+          const active = items.filter((item) => ACTIVE.includes(item.status)).length;
+          const others = active - (ACTIVE.includes(head.item.status) ? 1 : 0);
+          if (others > 0) {
+            const count = document.createElement("span");
+            count.className = "count";
+            count.textContent = "+" + others + " w toku";
+            line.append(count);
+          }
+          measure.replaceChildren(line.cloneNode(true));
+          width = Math.min(440, Math.max(160, measure.getBoundingClientRect().width + 40));
+          height = 34;
+          content.append(line);
+        } else if (mode === "list") {
+          const list = document.createElement("div");
+          list.className = "list";
+          for (const item of items) list.append(lineFor(item, true, null));
+          content.append(list);
+          width = 360;
+          height = 12 + items.length * 40;
+        }
+        content.style.opacity = "0";
+        requestAnimationFrame(() => {
+          content.style.opacity = "1";
+        });
+        Liquid.spring("w", width, 0.15, 0.7);
+        Liquid.spring("h", height, 0.15, 0.7);
+        Liquid.wake();
+      };
+
+      const isInside = (x, y) =>
+        Math.abs(x - W() / 2) <= Liquid.value("w") / 2 + 6 && y <= Liquid.value("h") + 8;
+      document.addEventListener("mousemove", (event) => {
+        const inside = isInside(event.clientX, event.clientY);
+        if (inside !== hitInside) {
+          hitInside = inside;
+          window.t3Notch.hit(inside);
+        }
+        if (inside !== hovering) {
+          hovering = inside;
+          layout();
+        }
       });
-      notch.addEventListener("mouseleave", () => {
-        notch.classList.remove("open");
-        requestSize();
+      document.addEventListener("mouseleave", () => {
+        if (hitInside) window.t3Notch.hit(false);
+        hitInside = false;
+        if (hovering) {
+          hovering = false;
+          layout();
+        }
       });
 
-      window.t3Notch.onItems((state) => {
+      Liquid.setLively(() => items.some((item) => ACTIVE.includes(item.status)));
+      Liquid.spring("w", 46, 0.15, 0.7);
+      Liquid.spring("h", 26, 0.15, 0.7);
+      Liquid.spring("drip", 0, 0.08, 0.8);
+      Liquid.setRender(render);
+
+      window.t3Notch.onState((state) => {
+        Liquid.setMotion(state.motion !== false);
+        for (const item of state.items) {
+          const before = previous.get(keyOf(item));
+          if (before === undefined) continue;
+          if (ATTENTION.includes(item.status) && !ATTENTION.includes(before)) Liquid.kick("drip", 7);
+          const settledNow = !ACTIVE.includes(item.status) && !["failed", "limited"].includes(item.status);
+          if (ACTIVE.includes(before) && settledNow) {
+            finished = item;
+            clearTimeout(finishedTimer);
+            finishedTimer = setTimeout(() => {
+              finished = null;
+              layout();
+            }, 4500);
+          }
+        }
+        previous = new Map(state.items.map((item) => [keyOf(item), item.status]));
         items = state.items;
-        if (items.length > 0) render();
+        if (finished && !items.some((item) => keyOf(item) === keyOf(finished))) finished = null;
+        layout();
       });
     </script>
   </body>

@@ -28,7 +28,7 @@ import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEvery
 import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startDockPublisher } from "./components/DockPublisher";
-import { isMiniChatWindow, startMiniChatNavigation } from "./miniChat";
+import { isMiniChatWindow, startMiniChatChrome, startMiniChatNavigation } from "./miniChat";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
@@ -326,6 +326,7 @@ export function startAppServices(): AppRouter {
   if (!miniChat) startGuideRunNotifications(appAtomRegistry, router);
   if (isElectron && !miniChat) startDesktopUpdateLaunchNotice();
   if (miniChat) startMiniChatNavigation(router);
+  if (miniChat) startMiniChatChrome();
 
   return router;
 }

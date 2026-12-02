@@ -1126,7 +1126,8 @@ export interface DesktopDockItem {
     | "waiting"
     | "failed"
     | "limited"
-    | "done";
+    | "done"
+    | "idle";
 }
 
 export interface DesktopBridge {
@@ -1141,15 +1142,24 @@ export interface DesktopBridge {
   onNotificationBadgeClear: (listener: () => void) => () => void;
   /** Desktop dock (local addition): publish the threads to show, hear which one to open. */
   dock?: {
-    publish: (items: ReadonlyArray<DesktopDockItem>) => Promise<void>;
+    /** `liveEnvironmentIds`: environments whose thread lists are loaded, so a missing kept thread is gone. */
+    publish: (state: {
+      items: ReadonlyArray<DesktopDockItem>;
+      liveEnvironmentIds: ReadonlyArray<string>;
+    }) => Promise<void>;
+    /** Conversations kept on the dock (`environmentId/threadId`), pushed by the desktop host. */
+    onKept: (listener: (keys: ReadonlyArray<string>) => void) => () => void;
     onOpenThread: (
       listener: (target: { environmentId: string; threadId: string }) => void,
     ) => () => void;
     onOpenNew: (listener: () => void) => () => void;
     /** True in the dock's chat window: a compact copy of the app without the sidebar. */
     isMiniChat: boolean;
-    miniChatControl: (action: "pin" | "unpin" | "open-main" | "close") => void;
+    miniChatControl: (
+      action: "pin" | "unpin" | "open-main" | "close" | "resize-start" | "resize-end",
+    ) => void;
     onMiniChatPinned: (listener: (pinned: boolean) => void) => () => void;
+    onMiniChatShown: (listener: () => void) => () => void;
   };
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
