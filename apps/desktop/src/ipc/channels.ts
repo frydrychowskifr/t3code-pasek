@@ -155,3 +155,10 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+// Desktop dock (local addition).
+export const DOCK_PUBLISH_CHANNEL = "desktop:dock-publish";
+export const DOCK_OPEN_THREAD_CHANNEL = "desktop:dock-open-thread";
+export const DOCK_ITEMS_CHANNEL = "desktop:dock-items";
+export const DOCK_ACTIVATE_CHANNEL = "desktop:dock-activate";
+export const DOCK_RESIZE_CHANNEL = "desktop:dock-resize";

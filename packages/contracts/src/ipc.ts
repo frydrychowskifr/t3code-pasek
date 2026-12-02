@@ -1109,6 +1109,23 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/** One thread shown on the desktop dock: a floating strip of the threads at work. */
+export interface DesktopDockItem {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly title: string;
+  readonly status:
+    | "approval"
+    | "input"
+    | "request"
+    | "preparing"
+    | "working"
+    | "waiting"
+    | "failed"
+    | "limited"
+    | "done";
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1119,6 +1136,13 @@ export interface DesktopBridge {
   restartAudioService?: () => Promise<boolean>;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
+  /** Desktop dock (local addition): publish the threads to show, hear which one to open. */
+  dock?: {
+    publish: (items: ReadonlyArray<DesktopDockItem>) => Promise<void>;
+    onOpenThread: (
+      listener: (target: { environmentId: string; threadId: string }) => void,
+    ) => () => void;
+  };
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**

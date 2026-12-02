@@ -127,6 +127,22 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  dock: {
+    publish: (items) => ipcRenderer.invoke(IpcChannels.DOCK_PUBLISH_CHANNEL, items),
+    onOpenThread: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
+        if (typeof target !== "object" || target === null) return;
+        const { environmentId, threadId } = target as {
+          environmentId?: unknown;
+          threadId?: unknown;
+        };
+        if (typeof environmentId !== "string" || typeof threadId !== "string") return;
+        listener({ environmentId, threadId });
+      };
+      ipcRenderer.on(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
+    },
+  },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);

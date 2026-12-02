@@ -1,0 +1,154 @@
+/**
+ * Desktop dock (local addition): keeps the floating dock strip in step with the threads at
+ * work in every connected environment, and opens a thread when its dock tile is clicked.
+ *
+ * Status comes from the same resolver as the sidebar, so the dock never disagrees with it.
+ */
+import type { AnyRouter } from "@tanstack/react-router";
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { DesktopDockItem, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import type { AtomRegistry } from "effect/reactivity";
+
+import { environmentSummaries } from "../state/presentation";
+import { environmentShell } from "../state/shell";
+import { environmentThreadShells } from "../state/threads";
+import { hasUnseenCompletion, resolveSidebarThreadStatus } from "./Sidebar.logic";
+
+/** Statuses that keep a thread on the dock; everything else is quiet and stays off it. */
+const SHOWN = new Set<DesktopDockItem["status"]>([
+  "approval",
+  "input",
+  "request",
+  "preparing",
+  "working",
+  "waiting",
+  "failed",
+  "limited",
+]);
+
+/** Needs-you first, then running, then finished. */
+const ORDER: Record<DesktopDockItem["status"], number> = {
+  approval: 0,
+  input: 0,
+  request: 0,
+  failed: 1,
+  limited: 1,
+  working: 2,
+  preparing: 2,
+  waiting: 3,
+  done: 4,
+};
+
+export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: AnyRouter) {
+  const dock = window.desktopBridge?.dock;
+  if (!dock) return () => {};
+
+  const perEnvironment = new Map<EnvironmentId, ReadonlyArray<DesktopDockItem>>();
+  const watched = new Map<EnvironmentId, () => void>();
+  let lastSent = "";
+  let scheduled = false;
+
+  const flush = () => {
+    scheduled = false;
+    const items = [...perEnvironment.values()]
+      .flat()
+      .sort((a, b) => ORDER[a.status] - ORDER[b.status]);
+    const serialized = JSON.stringify(items);
+    if (serialized === lastSent) return;
+    lastSent = serialized;
+    void dock.publish(items).catch(() => undefined);
+  };
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(flush);
+  };
+
+  const collect = (environmentId: EnvironmentId) => {
+    const shell = registry.get(environmentShell.stateValueAtom(environmentId));
+    if (shell.status !== "live" || Option.isNone(shell.snapshot)) {
+      perEnvironment.delete(environmentId);
+      schedule();
+      return;
+    }
+    const hidden = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
+    const subagentRequests = registry.get(
+      environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
+    );
+    const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
+    const items: Array<DesktopDockItem> = [];
+    for (const raw of shell.snapshot.value.threads) {
+      if (raw.archivedAt != null) continue;
+      if (
+        isShownUnderParent({ environmentId, threadId: raw.id }, raw.lineage, delegatedUnderParent)
+      )
+        continue;
+      if (hidden.has(threadKey({ environmentId, threadId: raw.id }))) continue;
+      const thread = presentThreadShell(environmentId, raw, subagentRequests.get(raw.id) ?? null);
+      let status: DesktopDockItem["status"] | null = null;
+      const resolved = resolveSidebarThreadStatus(thread);
+      if (resolved === "ready") {
+        if (thread.latestRun?.status === "failed") status = "failed";
+        else if (hasUnseenCompletion(thread)) status = "done";
+      } else if (resolved === "waiting" && thread.runtime?.status !== "running") {
+        // An idle session is not work in progress.
+        status = null;
+      } else if (SHOWN.has(resolved as DesktopDockItem["status"])) {
+        status = resolved as DesktopDockItem["status"];
+      }
+      if (status === null) continue;
+      items.push({ environmentId, threadId: raw.id, title: thread.title, status });
+    }
+    perEnvironment.set(environmentId, items);
+    schedule();
+  };
+
+  const watch = (environmentId: EnvironmentId) => {
+    const again = () => collect(environmentId);
+    const stops = [
+      registry.subscribe(environmentShell.stateValueAtom(environmentId), again, {
+        immediate: true,
+      }),
+      registry.subscribe(environmentThreadShells.pendingSubagentRequestsAtom(environmentId), again),
+      registry.subscribe(environmentThreadShells.delegatedUnderParentAtom, again),
+      registry.subscribe(environmentThreadShells.hiddenThreadKeysAtom, again),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  };
+
+  const sync = () => {
+    const ids = new Set(registry.get(environmentSummaries.environmentIdsAtom));
+    for (const [environmentId, stop] of watched) {
+      if (ids.has(environmentId)) continue;
+      stop();
+      watched.delete(environmentId);
+      perEnvironment.delete(environmentId);
+    }
+    for (const environmentId of ids) {
+      if (!watched.has(environmentId)) watched.set(environmentId, watch(environmentId));
+    }
+    schedule();
+  };
+
+  const stopEnvironments = registry.subscribe(environmentSummaries.environmentIdsAtom, sync, {
+    immediate: true,
+  });
+  const stopOpen = dock.onOpenThread(({ environmentId, threadId }) => {
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: environmentId as EnvironmentId, threadId: threadId as ThreadId },
+    });
+  });
+
+  return () => {
+    stopEnvironments();
+    stopOpen();
+    for (const stop of watched.values()) stop();
+    watched.clear();
+  };
+}
