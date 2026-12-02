@@ -142,6 +142,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
     },
+    onOpenNew: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on(IpcChannels.DOCK_OPEN_NEW_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_OPEN_NEW_CHANNEL, handler);
+    },
+    isMiniChat: new URLSearchParams(globalThis.location?.search ?? "").get("mini") === "1",
+    miniChatControl: (action) => ipcRenderer.send(IpcChannels.DOCK_CHAT_CONTROL_CHANNEL, action),
+    onMiniChatPinned: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, pinned: unknown) =>
+        listener(pinned === true);
+      ipcRenderer.on(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
+    },
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();

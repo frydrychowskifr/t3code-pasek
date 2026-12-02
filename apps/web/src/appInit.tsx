@@ -28,6 +28,7 @@ import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEvery
 import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startDockPublisher } from "./components/DockPublisher";
+import { isMiniChatWindow, startMiniChatNavigation } from "./miniChat";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
@@ -266,6 +267,7 @@ export function startAppServices(): AppRouter {
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  const miniChat = isMiniChatWindow();
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
@@ -308,9 +310,9 @@ export function startAppServices(): AppRouter {
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
-  startMainAppLocationTracking(router);
+  if (!miniChat) startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
-  startBackgroundThreadAnnouncements(appAtomRegistry, router);
+  if (!miniChat) startBackgroundThreadAnnouncements(appAtomRegistry, router);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
 
@@ -318,11 +320,12 @@ export function startAppServices(): AppRouter {
   startSlowRpcRequestToasts();
   startHostFreezeToasts();
   startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
-  startThreadNotifications(appAtomRegistry, router);
-  startDockPublisher(appAtomRegistry, router);
-  startGuideRunNotifications(appAtomRegistry, router);
-  if (isElectron) startDesktopUpdateLaunchNotice();
+  if (!miniChat) startPermissionUpdateNotices(router);
+  if (!miniChat) startThreadNotifications(appAtomRegistry, router);
+  if (!miniChat) startDockPublisher(appAtomRegistry, router);
+  if (!miniChat) startGuideRunNotifications(appAtomRegistry, router);
+  if (isElectron && !miniChat) startDesktopUpdateLaunchNotice();
+  if (miniChat) startMiniChatNavigation(router);
 
   return router;
 }

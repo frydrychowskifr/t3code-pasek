@@ -57,6 +57,8 @@ import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
+import { MiniChatControls } from "../components/MiniChatControls";
+import { isMiniChatWindow } from "../miniChat";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 
@@ -184,6 +186,7 @@ function RootRouteBranch() {
   }
 
   const isWelcome = pathname === "/welcome";
+  const miniChat = isMiniChatWindow();
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
@@ -192,17 +195,18 @@ function RootRouteBranch() {
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+      {!miniChat && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
         <>
           <DesktopAppActivationCoordinator />
           <DesktopWebLinkCoordinator />
         </>
       ) : null}
-      {isElectron ? <RunningThreadKeepAlive /> : null}
+      {isElectron && !miniChat ? <RunningThreadKeepAlive /> : null}
+      {miniChat ? <MiniChatControls /> : null}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
-      <SnapShotCoordinator />
+      {miniChat ? null : <SnapShotCoordinator />}
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
@@ -218,7 +222,7 @@ function RootRouteBranch() {
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
+      <AppSidebarLayout showSidebar={!isWelcome && !miniChat}>
         <Outlet />
       </AppSidebarLayout>
     </CommandPalette>
@@ -239,7 +243,7 @@ function RootRouteBranch() {
         >
           {appHosts}
           {primaryEnvironmentAuthenticated ? (
-            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
+            <EventRouter skipInitialBootstrapNavigation={returningFromWelcome || miniChat} />
           ) : null}
           {appShell}
         </FirstRunGate>

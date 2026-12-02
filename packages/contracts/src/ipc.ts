@@ -1114,6 +1114,9 @@ export interface DesktopDockItem {
   readonly environmentId: string;
   readonly threadId: string;
   readonly title: string;
+  /** Which agent runs the thread, for its dock icon: claude, codex, hermes, gemini, cursor, other. */
+  readonly agent: string;
+  readonly agentName: string;
   readonly status:
     | "approval"
     | "input"
@@ -1142,6 +1145,11 @@ export interface DesktopBridge {
     onOpenThread: (
       listener: (target: { environmentId: string; threadId: string }) => void,
     ) => () => void;
+    onOpenNew: (listener: () => void) => () => void;
+    /** True in the dock's chat window: a compact copy of the app without the sidebar. */
+    isMiniChat: boolean;
+    miniChatControl: (action: "pin" | "unpin" | "open-main" | "close") => void;
+    onMiniChatPinned: (listener: (pinned: boolean) => void) => () => void;
   };
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;

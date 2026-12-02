@@ -42,6 +42,32 @@ const ORDER: Record<DesktopDockItem["status"], number> = {
   done: 4,
 };
 
+const AGENT_NAMES: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  hermes: "Hermes",
+  gemini: "Gemini",
+  cursor: "Cursor",
+};
+
+/** Picks the icon family from the provider instance and model names, e.g. `codex_work`. */
+function classifyAgent(
+  providerInstanceId: unknown,
+  modelSelection: unknown,
+): { agent: string; agentName: string } {
+  const model =
+    typeof modelSelection === "object" && modelSelection !== null
+      ? String((modelSelection as { model?: unknown }).model ?? "")
+      : "";
+  const haystack = `${String(providerInstanceId ?? "")} ${model}`.toLowerCase();
+  for (const agent of Object.keys(AGENT_NAMES)) {
+    if (haystack.includes(agent)) return { agent, agentName: AGENT_NAMES[agent]! };
+  }
+  if (haystack.includes("gpt")) return { agent: "codex", agentName: "Codex" };
+  const name = String(providerInstanceId ?? "Agent").replace(/^acpRegistry_/, "");
+  return { agent: "other", agentName: name.slice(0, 40) || "Agent" };
+}
+
 export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: AnyRouter) {
   const dock = window.desktopBridge?.dock;
   if (!dock) return () => {};
@@ -100,7 +126,8 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
         status = resolved as DesktopDockItem["status"];
       }
       if (status === null) continue;
-      items.push({ environmentId, threadId: raw.id, title: thread.title, status });
+      const agent = classifyAgent(thread.providerInstanceId, thread.modelSelection);
+      items.push({ environmentId, threadId: raw.id, title: thread.title, status, ...agent });
     }
     perEnvironment.set(environmentId, items);
     schedule();

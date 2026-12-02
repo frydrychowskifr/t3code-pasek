@@ -1,10 +1,10 @@
 /**
- * Page shown inside the desktop dock window. Self-contained (inline CSS and script) so it
- * loads from a data URL under a strict CSP, like the preview picture-in-picture window.
- *
- * Collapsed it is a narrow strip of tiles; hovering expands it to show titles and status.
- * Status is carried by the tile border colour and a text label, not by dots or badges.
+ * Page inside the dock window: a strip of animated agent icons plus a new-thread button.
+ * Hovering an icon widens the window to show a label beside it. Inline CSS and script so it
+ * loads from a data URL under a strict CSP.
  */
+import { AGENT_ICON_CSS, AGENT_ICON_SCRIPT } from "./agentIcon.ts";
+
 const html = String.raw`<!doctype html>
 <html lang="pl">
   <head>
@@ -15,165 +15,147 @@ const html = String.raw`<!doctype html>
     >
     <meta name="color-scheme" content="dark">
     <style>
-      :root {
-        --bg: #0e0e0f;
-        --tile: #1d1d20;
-        --tile-hover: #2a2a2e;
-        --text: #f2f2f3;
-        --muted: #9a9aa2;
-        --line: #2c2c31;
-        --working: #5b8cff;
-        --attention: #f0a531;
-        --failed: #ef5b5b;
-        --done: #3fb97a;
-        --idle: #6b6b74;
-      }
       html, body { margin: 0; background: transparent; overflow: hidden; }
       body {
         font: 13px/1.3 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-        color: var(--text);
+        color: #f2f2f3;
         user-select: none;
-        -webkit-user-select: none;
       }
+      #wrap { position: absolute; top: 0; right: 0; display: flex; align-items: flex-start; }
+      #label {
+        display: none;
+        margin-right: 8px;
+        max-width: 230px;
+        padding: 7px 10px;
+        background: #0e0e0f;
+        border: 1px solid #2c2c31;
+        border-radius: 10px;
+        pointer-events: none;
+      }
+      #label .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #label .s { color: #9a9aa2; font-size: 12px; }
+      #label.attention .s { color: #f0a531; }
+      #label.failed .s { color: #ef5b5b; }
+      #label.done .s { color: #3fb97a; }
       #strip {
-        position: absolute;
-        top: 0;
-        right: 0;
         box-sizing: border-box;
-        width: 64px;
-        padding: 10px 0 10px 12px;
-        background: var(--bg);
-        border: 1px solid var(--line);
+        width: 62px;
+        padding: 12px 0;
+        background: #0e0e0f;
+        border: 1px solid #2c2c31;
         border-right: none;
         border-radius: 16px 0 0 16px;
         display: flex;
         flex-direction: column;
-        gap: 6px;
-      }
-      body.expanded #strip { width: 320px; padding-right: 10px; }
-      .head {
-        display: none;
-        padding: 2px 6px 6px 2px;
-        color: var(--muted);
-        font-size: 12px;
-        border-bottom: 1px solid var(--line);
-        margin-bottom: 2px;
-      }
-      body.expanded .head { display: block; }
-      .row {
-        display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 2px;
-        border-radius: 10px;
-        cursor: pointer;
+        gap: 12px;
       }
-      body.expanded .row:hover { background: var(--tile-hover); }
-      .tile {
-        flex: none;
-        box-sizing: border-box;
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-        background: var(--tile);
-        border: 2px solid var(--idle);
-        display: grid;
-        place-items: center;
-        font-weight: 600;
-        font-size: 13px;
-        letter-spacing: 0.02em;
+      .slot { position: relative; cursor: pointer; }
+      .slot.selected::before {
+        content: ""; position: absolute; left: -12px; top: 8px;
+        width: 3px; height: 20px; border-radius: 2px; background: #ffffff;
       }
-      .row:hover .tile { background: var(--tile-hover); }
-      .s-working .tile, .s-preparing .tile { border-color: var(--working); animation: breathe 1.6s ease-in-out infinite; }
-      .s-approval .tile, .s-input .tile, .s-request .tile { border-color: var(--attention); }
-      .s-failed .tile, .s-limited .tile { border-color: var(--failed); }
-      .s-done .tile { border-color: var(--done); }
-      .s-waiting .tile { border-color: var(--idle); }
-      @keyframes breathe { 50% { border-color: #2d4a8f; } }
-      .text { display: none; min-width: 0; flex: 1; }
-      body.expanded .text { display: block; }
-      .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .status { font-size: 12px; color: var(--muted); margin-top: 1px; }
-      .s-approval .status, .s-input .status, .s-request .status { color: var(--attention); }
-      .s-failed .status, .s-limited .status { color: var(--failed); }
-      .s-done .status { color: var(--done); }
-      @media (prefers-reduced-motion: reduce) { .tile { animation: none !important; } }
+      .plus {
+        box-sizing: border-box; width: 36px; height: 36px; border-radius: 11px;
+        border: 1px dashed #4a4a52; color: #c9c9cf; display: grid; place-items: center;
+        font-size: 20px; cursor: pointer;
+      }
+      .plus:hover { border-color: #8a8a92; color: #ffffff; }
+      .grip {
+        width: 36px; height: 14px; margin-top: -4px; cursor: grab;
+        display: flex; flex-direction: column; justify-content: center; gap: 3px;
+      }
+      .grip i { display: block; height: 2px; border-radius: 1px; background: #4a4a52; margin: 0 8px; }
+      .grip:hover i { background: #8a8a92; }
+      .grip:active { cursor: grabbing; }
+      ${AGENT_ICON_CSS}
     </style>
   </head>
   <body>
-    <div id="strip" role="list" aria-label="Wątki w toku">
-      <div class="head" id="head"></div>
+    <div id="wrap">
+      <div id="label"><div class="t"></div><div class="s"></div></div>
+      <div id="strip" role="list" aria-label="Wątki w toku"></div>
     </div>
     <script>
-      const LABELS = {
-        approval: "Czeka na Twoją zgodę",
-        input: "Czeka na Twoją odpowiedź",
-        request: "Gość czeka na odpowiedź",
-        preparing: "Przygotowuje się",
-        working: "Pracuje",
-        waiting: "Czeka na podzadanie",
-        failed: "Błąd",
-        limited: "Limit użycia",
-        done: "Skończył – nie widziałeś",
-      };
+      ${AGENT_ICON_SCRIPT}
+      const wrap = document.getElementById("wrap");
       const strip = document.getElementById("strip");
-      const head = document.getElementById("head");
-      let items = [];
-
-      const initials = (title) => {
-        const words = String(title || "").trim().split(/\s+/).filter(Boolean);
-        if (words.length === 0) return "T3";
-        const letters = words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[1][0];
-        return letters.toUpperCase();
-      };
+      const label = document.getElementById("label");
+      const keyOf = (item) => item.environmentId + "/" + item.threadId;
+      let state = { items: [], selected: null };
+      let hovered = null;
 
       const requestSize = () => {
         requestAnimationFrame(() => {
-          const box = strip.getBoundingClientRect();
+          const box = wrap.getBoundingClientRect();
           window.t3Dock.resize({ width: box.width, height: box.height });
         });
       };
 
+      const showLabel = (item, slot) => {
+        hovered = item ? keyOf(item) : null;
+        if (!item) {
+          label.style.display = "none";
+          requestSize();
+          return;
+        }
+        label.querySelector(".t").textContent = item.title || "Bez tytułu";
+        label.querySelector(".s").textContent = item.agentName + " · " + (LABELS[item.status] || "");
+        label.className =
+          ["approval", "input", "request"].includes(item.status) ? "attention"
+          : ["failed", "limited"].includes(item.status) ? "failed"
+          : item.status === "done" ? "done" : "";
+        label.style.display = "block";
+        label.style.marginTop = Math.max(0, slot.offsetTop - 2) + "px";
+        requestSize();
+      };
+
+      const grip = document.createElement("div");
+      grip.className = "grip";
+      grip.title = "Przeciągnij, żeby przesunąć pasek";
+      grip.append(document.createElement("i"), document.createElement("i"));
+      grip.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        grip.setPointerCapture(event.pointerId);
+        window.t3Dock.drag("start");
+      });
+      const endDrag = () => window.t3Dock.drag("end");
+      grip.addEventListener("pointerup", endDrag);
+      grip.addEventListener("lostpointercapture", endDrag);
+      document.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        window.t3Dock.menu();
+      });
+
       const render = () => {
-        for (const row of strip.querySelectorAll(".row")) row.remove();
-        head.textContent = "W toku: " + items.length;
-        for (const item of items) {
-          const row = document.createElement("div");
-          row.className = "row s-" + item.status;
-          row.setAttribute("role", "listitem");
-          row.title = item.title + " · " + (LABELS[item.status] || "");
-          const tile = document.createElement("div");
-          tile.className = "tile";
-          tile.textContent = initials(item.title);
-          const text = document.createElement("div");
-          text.className = "text";
-          const title = document.createElement("div");
-          title.className = "title";
-          title.textContent = item.title || "Bez tytułu";
-          const status = document.createElement("div");
-          status.className = "status";
-          status.textContent = LABELS[item.status] || "";
-          text.append(title, status);
-          row.append(tile, text);
-          row.addEventListener("click", () =>
+        strip.replaceChildren(grip);
+        for (const item of state.items) {
+          const slot = document.createElement("div");
+          slot.className = "slot" + (keyOf(item) === state.selected ? " selected" : "");
+          slot.setAttribute("role", "listitem");
+          slot.setAttribute("aria-label", item.title + ", " + (LABELS[item.status] || ""));
+          slot.append(agentIcon(item.agent, item.status, false));
+          slot.addEventListener("mouseenter", () => showLabel(item, slot));
+          slot.addEventListener("mouseleave", () => showLabel(null));
+          slot.addEventListener("click", () =>
             window.t3Dock.activate({ environmentId: item.environmentId, threadId: item.threadId }),
           );
-          strip.append(row);
+          strip.append(slot);
+        }
+        const plus = document.createElement("div");
+        plus.className = "plus";
+        plus.textContent = "+";
+        plus.title = "Nowa rozmowa";
+        plus.addEventListener("click", () => window.t3Dock.newThread());
+        strip.append(plus);
+        if (hovered !== null && !state.items.some((item) => keyOf(item) === hovered)) {
+          showLabel(null);
         }
         requestSize();
       };
 
-      strip.addEventListener("mouseenter", () => {
-        document.body.classList.add("expanded");
-        requestSize();
-      });
-      strip.addEventListener("mouseleave", () => {
-        document.body.classList.remove("expanded");
-        requestSize();
-      });
-
       window.t3Dock.onItems((next) => {
-        items = next;
+        state = next;
         render();
       });
     </script>
