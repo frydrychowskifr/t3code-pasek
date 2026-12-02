@@ -14,12 +14,13 @@ const MINI_CHAT_CSS = `
   html.mini-chat, html.mini-chat body { background: transparent !important; }
   html.mini-chat #root {
     position: fixed; inset: 0; overflow: hidden; transform: translateZ(0);
-    background: var(--background, #000); border-radius: 20px; clip-path: inset(0 round 20px);
+    background: var(--background, #000); border-radius: 20px 0 0 20px;
+    clip-path: inset(0 round 20px 0 0 20px);
   }
   html.mini-chat.mini-chat-enter #root { animation: mini-chat-pour 0.34s cubic-bezier(0.2, 0.9, 0.3, 1.08); }
   @keyframes mini-chat-pour {
-    from { clip-path: inset(46% 0 46% 100% round 20px); }
-    to { clip-path: inset(0 round 20px); }
+    from { clip-path: inset(46% 0 46% 100% round 20px 0 0 20px); }
+    to { clip-path: inset(0 round 20px 0 0 20px); }
   }
   @media (prefers-reduced-motion: reduce) {
     html.mini-chat.mini-chat-enter #root { animation: none; }
