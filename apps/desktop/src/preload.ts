@@ -162,6 +162,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_CHAT_PINNED_CHANNEL, handler);
     },
+    onMiniChatTheme: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, theme: unknown) => {
+        if (theme === null) return listener(null);
+        if (typeof theme !== "object") return;
+        const { agent, agentName } = theme as { agent?: unknown; agentName?: unknown };
+        if (typeof agent === "string" && typeof agentName === "string") {
+          listener({ agent, agentName });
+        }
+      };
+      ipcRenderer.on(IpcChannels.DOCK_CHAT_THEME_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_CHAT_THEME_CHANNEL, handler);
+    },
     onMiniChatShown: (listener) => {
       const handler = () => listener();
       ipcRenderer.on(IpcChannels.DOCK_CHAT_SHOWN_CHANNEL, handler);

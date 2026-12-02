@@ -1117,6 +1117,13 @@ export interface DesktopDockItem {
   /** Which agent runs the thread, for its dock icon: claude, codex, hermes, gemini, cursor, other. */
   readonly agent: string;
   readonly agentName: string;
+  /** The provider's usage windows (5-hour, weekly), as a percentage still left. */
+  readonly usage?: ReadonlyArray<{
+    readonly kind: string;
+    readonly label: string;
+    readonly remaining: number;
+    readonly resetsAt: string | null;
+  }>;
   readonly status:
     | "approval"
     | "input"
@@ -1160,6 +1167,10 @@ export interface DesktopBridge {
     ) => void;
     onMiniChatPinned: (listener: (pinned: boolean) => void) => () => void;
     onMiniChatShown: (listener: () => void) => () => void;
+    /** Which agent the chat window talks to, so it can wear that agent's colours. */
+    onMiniChatTheme: (
+      listener: (theme: { agent: string; agentName: string } | null) => void,
+    ) => () => void;
   };
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;

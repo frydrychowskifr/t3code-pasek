@@ -9,7 +9,7 @@ import { LIQUID_SCRIPT, LIQUID_SVG_DEFS } from "./liquid.ts";
 
 /** Layout in CSS px; the desktop module uses the same numbers to size and place windows. */
 export const DOCK_LAYOUT = {
-  windowWidth: 340,
+  windowWidth: 400,
   body: 62,
   neck: 34,
   pad: 44,
@@ -61,9 +61,23 @@ const html = String.raw`<!doctype html>
       }
       #label .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #label .s { color: #9a9aa2; font-size: 12px; }
+      #label { max-width: 300px; min-width: 220px; }
+      #label .u .when { color: #7c7c84; }
       #label.attention .s { color: #f0a531; }
       #label.failed .s { color: #ef5b5b; }
       #label.done .s { color: #3fb97a; }
+      #label .u { display: grid; grid-template-columns: auto 1fr auto auto; gap: 3px 8px; margin-top: 7px;
+                  white-space: nowrap;
+                  color: #c9c9cf; font-size: 12px; align-items: center; }
+      #label .u .bar { height: 4px; border-radius: 2px; background: #2c2c31; min-width: 60px; overflow: hidden; }
+      #label .u .bar i { display: block; height: 100%; background: #e6e6e8; }
+      #label .u .low i { background: #ef5b5b; }
+      .ring { position: absolute; inset: -5px; pointer-events: none; }
+      .ring circle { fill: none; stroke-width: 2.5; }
+      .ring .track { stroke: #26262a; }
+      .ring .left { stroke: #3fb97a; stroke-linecap: round; }
+      .ring .left.mid { stroke: #f0a531; }
+      .ring .left.low { stroke: #ef5b5b; }
       ${AGENT_ICON_CSS}
     </style>
   </head>
@@ -74,7 +88,7 @@ const html = String.raw`<!doctype html>
       <g clip-path="url(#clip)"><g id="shapes" filter="url(#goo)" fill="#000000"></g></g>
     </svg>
     <div id="items"></div>
-    <div id="label"><div class="t"></div><div class="s"></div></div>
+    <div id="label"><div class="t"></div><div class="s"></div><div class="u"></div></div>
     <script>
       ${AGENT_ICON_SCRIPT}
       ${LIQUID_SCRIPT}
@@ -169,6 +183,25 @@ const html = String.raw`<!doctype html>
         }
         label.querySelector(".t").textContent = item.title || "Bez tytułu";
         label.querySelector(".s").textContent = item.agentName + " · " + (LABELS[item.status] || "");
+        const usage = label.querySelector(".u");
+        usage.replaceChildren();
+        for (const window of item.usage || []) {
+          const name = document.createElement("span");
+          name.textContent =
+            window.kind === "session" ? "5 godz." : window.kind === "weekly" ? "Tydzień" : window.label;
+          const bar = document.createElement("span");
+          bar.className = "bar" + (window.remaining < 20 ? " low" : "");
+          const fill = document.createElement("i");
+          fill.style.width = Math.max(0, Math.min(100, window.remaining)) + "%";
+          bar.append(fill);
+          const left = document.createElement("span");
+          left.textContent = Math.round(window.remaining) + "%";
+          const when = document.createElement("span");
+          when.className = "when";
+          when.textContent = resetText(window.resetsAt);
+          usage.append(name, bar, left, when);
+        }
+        usage.style.display = usage.childElementCount ? "grid" : "none";
         label.className =
           ["approval", "input", "request"].includes(item.status) ? "attention"
           : ["failed", "limited"].includes(item.status) ? "failed"
@@ -176,6 +209,37 @@ const html = String.raw`<!doctype html>
         label.style.display = "block";
         label.style.right = (L.body + 18) + "px";
         label.style.top = Math.max(0, y - 4) + "px";
+      };
+
+      const resetText = (iso) => {
+        if (!iso) return "";
+        const minutes = Math.round((Date.parse(iso) - Date.now()) / 60000);
+        if (!Number.isFinite(minutes) || minutes <= 0) return "";
+        const h = Math.floor(minutes / 60);
+        const d = Math.floor(h / 24);
+        if (d >= 1) return "reset za " + d + " d " + (h % 24) + " h";
+        return "reset za " + (h > 0 ? h + " h " : "") + (minutes % 60) + " min";
+      };
+      /** A thin ring around the icon: how much of the tightest usage window is left. */
+      const usageRing = (item) => {
+        const windows = item.usage || [];
+        if (windows.length === 0) return null;
+        const left = Math.min(...windows.map((window) => window.remaining));
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("class", "ring");
+        svg.setAttribute("viewBox", "0 0 46 46");
+        const r = 21;
+        const track = svgEl("circle", svg);
+        setAttrs(track, { class: "track", cx: 23, cy: 23, r });
+        const arc = svgEl("circle", svg);
+        const length = 2 * Math.PI * r;
+        setAttrs(arc, {
+          class: "left" + (left < 20 ? " low" : left < 50 ? " mid" : ""),
+          cx: 23, cy: 23, r,
+          "stroke-dasharray": (length * Math.max(0, Math.min(100, left))) / 100 + " " + length,
+          transform: "rotate(-90 23 23)",
+        });
+        return svg;
       };
 
       const place = (el, y) => {
@@ -214,6 +278,8 @@ const html = String.raw`<!doctype html>
           slot.className = "slot" + (keyOf(item) === state.selected ? " selected" : "");
           slot.setAttribute("aria-label", item.title + ", " + (LABELS[item.status] || ""));
           slot.append(agentIcon(item.agent, item.status, false));
+          const ring = usageRing(item);
+          if (ring) slot.append(ring);
           const slotY = y + 8;
           place(slot, slotY);
           anchors[keyOf(item)] = slotY + 18;

@@ -179,3 +179,4 @@ export const DOCK_CHAT_SHOWN_CHANNEL = "desktop:dock-chat-shown";
 export const NOTCH_HIT_CHANNEL = "desktop:notch-hit";
 export const DOCK_POINTER_OUT_CHANNEL = "desktop:dock-pointer-out";
 export const NOTCH_POINTER_OUT_CHANNEL = "desktop:notch-pointer-out";
+export const DOCK_CHAT_THEME_CHANNEL = "desktop:dock-chat-theme";

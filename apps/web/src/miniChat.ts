@@ -24,6 +24,14 @@ const MINI_CHAT_CSS = `
   @media (prefers-reduced-motion: reduce) {
     html.mini-chat.mini-chat-enter #root { animation: none; }
   }
+  html.mini-chat[data-agent="claude"] { --message: #c4622f; --message-foreground: #ffffff;
+    --primary: #d9774b; --primary-foreground: #160b05; --ring: #d9774b; }
+  html.mini-chat[data-agent="codex"] { --message: #e6e6e8; --message-foreground: #111113;
+    --primary: #e6e6e8; --primary-foreground: #111113; --ring: #e6e6e8; }
+  html.mini-chat[data-agent="hermes"] { --message: #7457e0; --message-foreground: #ffffff;
+    --primary: #8b6cf0; --primary-foreground: #ffffff; --ring: #8b6cf0; }
+  html.mini-chat[data-agent="gemini"] { --message: #2c837c; --message-foreground: #ffffff;
+    --primary: #3fa9a0; --primary-foreground: #04110f; --ring: #3fa9a0; }
 `;
 
 /** The chat window is transparent: the app becomes a rounded panel that pours out of the dock. */
@@ -35,6 +43,10 @@ export function startMiniChatChrome(): () => void {
   const style = document.createElement("style");
   style.textContent = MINI_CHAT_CSS;
   document.head.append(style);
+  const stopTheme = dock.onMiniChatTheme((theme) => {
+    if (theme === null) delete root.dataset.agent;
+    else root.dataset.agent = theme.agent;
+  });
   const stopShown = dock.onMiniChatShown(() => {
     root.classList.remove("mini-chat-enter");
     // Reading layout restarts the animation on every show.
@@ -42,6 +54,7 @@ export function startMiniChatChrome(): () => void {
     root.classList.add("mini-chat-enter");
   });
   return () => {
+    stopTheme();
     stopShown();
     style.remove();
     root.classList.remove("mini-chat", "mini-chat-enter");

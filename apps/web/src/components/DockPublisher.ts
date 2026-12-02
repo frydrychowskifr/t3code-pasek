@@ -12,7 +12,7 @@ import type { DesktopDockItem, EnvironmentId, ThreadId } from "@t3tools/contract
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
 
-import { environmentSummaries } from "../state/presentation";
+import { environmentPresentations, environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { hasUnseenCompletion, resolveSidebarThreadStatus } from "./Sidebar.logic";
@@ -98,6 +98,23 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
     queueMicrotask(flush);
   };
 
+  /** Usage windows the provider reports itself (Claude, Codex), as what is still left. */
+  const usageOf = (environmentId: EnvironmentId, providerInstanceId: unknown) => {
+    const providers =
+      registry.get(environmentPresentations.providersByEnvironmentAtom).get(environmentId) ?? [];
+    const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
+    const windows = provider?.usageLimits?.windows ?? [];
+    return windows
+      .filter((window) => window.kind === "session" || window.kind === "weekly")
+      .filter((window) => !window.modelIds || window.modelIds.length === 0)
+      .map((window) => ({
+        kind: window.kind,
+        label: window.label,
+        remaining: Math.round(100 - window.usedPercent),
+        resetsAt: window.resetsAt ?? null,
+      }));
+  };
+
   const collect = (environmentId: EnvironmentId) => {
     const shell = registry.get(environmentShell.stateValueAtom(environmentId));
     if (shell.status !== "live" || Option.isNone(shell.snapshot)) {
@@ -114,7 +131,8 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
     liveEnvironments.add(environmentId);
     const items: Array<DesktopDockItem> = [];
     for (const raw of shell.snapshot.value.threads) {
-      if (raw.archivedAt != null) continue;
+      // Archived and settled threads leave the strip.
+      if (raw.archivedAt != null || raw.settledOverride === "settled") continue;
       if (
         isShownUnderParent({ environmentId, threadId: raw.id }, raw.lineage, delegatedUnderParent)
       )
@@ -135,7 +153,15 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       if (status === null && kept.has(`${environmentId}/${raw.id}`)) status = "idle";
       if (status === null) continue;
       const agent = classifyAgent(thread.providerInstanceId, thread.modelSelection);
-      items.push({ environmentId, threadId: raw.id, title: thread.title, status, ...agent });
+      const usage = usageOf(environmentId, thread.providerInstanceId);
+      items.push({
+        environmentId,
+        threadId: raw.id,
+        title: thread.title,
+        status,
+        ...agent,
+        ...(usage.length > 0 ? { usage } : {}),
+      });
     }
     perEnvironment.set(environmentId, items);
     schedule();
@@ -150,6 +176,7 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       registry.subscribe(environmentThreadShells.pendingSubagentRequestsAtom(environmentId), again),
       registry.subscribe(environmentThreadShells.delegatedUnderParentAtom, again),
       registry.subscribe(environmentThreadShells.hiddenThreadKeysAtom, again),
+      registry.subscribe(environmentPresentations.providersByEnvironmentAtom, again),
     ];
     return () => {
       for (const stop of stops) stop();

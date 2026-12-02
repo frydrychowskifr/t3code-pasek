@@ -24,6 +24,7 @@ import {
   DOCK_CHAT_CONTROL_CHANNEL,
   DOCK_CHAT_PINNED_CHANNEL,
   DOCK_CHAT_SHOWN_CHANNEL,
+  DOCK_CHAT_THEME_CHANNEL,
   DOCK_DRAG_CHANNEL,
   DOCK_HIT_CHANNEL,
   DOCK_ITEM_MENU_CHANNEL,
@@ -54,6 +55,16 @@ const DockItem = Schema.Struct({
   title: Schema.String.check(Schema.isMaxLength(2_000)),
   agent: Schema.String.check(Schema.isMaxLength(32)),
   agentName: Schema.String.check(Schema.isMaxLength(64)),
+  usage: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.String.check(Schema.isMaxLength(32)),
+        label: Schema.String.check(Schema.isMaxLength(64)),
+        remaining: Schema.Number,
+        resetsAt: Schema.NullOr(Schema.String.check(Schema.isMaxLength(64))),
+      }),
+    ),
+  ),
   status: Schema.Literals([
     "approval",
     "input",
@@ -267,7 +278,21 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   };
 
   const chatVisible = () => alive(chat) && chat.isVisible();
+  let sentTheme = "";
+  const sendTheme = () => {
+    if (!alive(chat) || !chatLoaded) return;
+    // A chat started from "+" has no dock target yet: read the thread from its route.
+    const fromRoute = targetFromUrl(chat.webContents.getURL());
+    const key = chatTarget ?? (fromRoute === null ? null : keyOf(fromRoute));
+    const item = key === null ? undefined : reported.get(key);
+    const theme = item ? { agent: item.agent, agentName: item.agentName } : null;
+    const serialized = JSON.stringify(theme);
+    if (serialized === sentTheme) return;
+    sentTheme = serialized;
+    chat.webContents.send(DOCK_CHAT_THEME_CHANNEL, theme);
+  };
   const broadcast = () => {
+    sendTheme();
     const on = motion();
     if (alive(dock) && dockLoaded) {
       let chatGeometry: { top: number; bottom: number } | null = null;
@@ -472,7 +497,9 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     });
     window.webContents.on("did-finish-load", () => {
       chatLoaded = true;
+      sentTheme = "";
       window.webContents.send(DOCK_CHAT_PINNED_CHANNEL, pinned);
+      sendTheme();
     });
     window.on("blur", () => {
       if (!pinned && resize === null) hideChat();
