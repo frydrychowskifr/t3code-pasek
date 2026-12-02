@@ -207,6 +207,19 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     return window;
   };
 
+  /**
+   * Windows with fractional display scaling round every setBounds, so re-applying a window's
+   * own size makes it creep larger. Only resize when the size really changes.
+   */
+  const moveWindow = (window: Electron.BrowserWindow, bounds: Electron.Rectangle) => {
+    const current = window.getBounds();
+    if (current.width === bounds.width && current.height === bounds.height) {
+      if (current.x !== bounds.x || current.y !== bounds.y) window.setPosition(bounds.x, bounds.y);
+      return;
+    }
+    window.setBounds(bounds);
+  };
+
   /** Top of the strip: centred, moved by the user's drag, kept on screen. */
   const dockTop = (height: number) => {
     const area = workArea();
@@ -218,7 +231,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     const area = workArea();
     const width = Math.min(dockSize.width, area.width);
     const height = Math.min(dockSize.height, area.height);
-    dock.setBounds({
+    moveWindow(dock, {
       x: Math.round(area.x + area.width - width),
       y: Math.round(dockTop(height)),
       width,
@@ -229,7 +242,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     if (!alive(notch)) return;
     const display = Electron.screen.getPrimaryDisplay().bounds;
     const width = Math.min(notchSize.width, display.width);
-    notch.setBounds({
+    moveWindow(notch, {
       x: Math.round(display.x + (display.width - width) / 2),
       y: display.y,
       width,
@@ -239,12 +252,14 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const placeChat = () => {
     if (!alive(chat)) return;
     const area = workArea();
-    const [currentWidth = 400, currentHeight = 600] = chat.getSize();
+    // The remembered size, not getSize(): reading it back drifts under display scaling.
+    const currentWidth = settings.chatWidth;
+    const currentHeight = settings.chatHeight;
     const width = Math.min(currentWidth, area.width - STRIP_WIDTH - CHAT_GAP);
     const height = Math.min(currentHeight, area.height);
     const center = dockTop(dockSize.height) + dockSize.height / 2;
     const y = Math.max(area.y, Math.min(area.y + area.height - height, center - height / 2));
-    chat.setBounds({
+    moveWindow(chat, {
       x: Math.round(area.x + area.width - STRIP_WIDTH - CHAT_GAP - width),
       y: Math.round(y),
       width,
@@ -350,6 +365,9 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     window.on("resized", () => {
       const [width, height] = window.getSize();
       if (width === undefined || height === undefined) return;
+      // Rounding under display scaling reports a pixel or two of change; only a real drag counts.
+      if (Math.abs(width - settings.chatWidth) <= 2 && Math.abs(height - settings.chatHeight) <= 2)
+        return;
       settings.chatWidth = width;
       settings.chatHeight = height;
       saveSettings();
