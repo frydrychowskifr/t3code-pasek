@@ -8,14 +8,26 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { DesktopDockItem, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type {
+  DesktopDockItem,
+  DesktopDockRequest,
+  EnvironmentId,
+  ProviderApprovalDecision,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
 
 import { environmentPresentations, environmentSummaries } from "../state/presentation";
 import { environmentProjects } from "../state/projects";
 import { environmentShell } from "../state/shell";
-import { environmentThreadShells } from "../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../state/threads";
 import { hasUnseenCompletion, resolveSidebarThreadStatus } from "./Sidebar.logic";
 
 /** Statuses that keep a thread on the dock; everything else is quiet and stays off it. */
@@ -181,6 +193,75 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
           })),
     );
 
+  // Threads waiting on the user: their full detail is read only while they wait, a few at a time,
+  // and only when the desktop host allows it (on mains power by default).
+  const MAX_WATCHED_REQUESTS = 3;
+  let liveRequests = false;
+  const requestWatch = new Map<string, () => void>();
+  const requests = new Map<string, DesktopDockRequest>();
+  const compactRequest = (projection: Parameters<typeof derivePendingThreadRequests>[0]) => {
+    const pending = derivePendingThreadRequests(projection);
+    const approval = pending.approvals[0];
+    if (approval !== undefined) {
+      const text =
+        [approval.detail, approval.reason].filter(Boolean).join("\n\n") || approval.requestKind;
+      return {
+        kind: "approval",
+        requestId: String(approval.requestId),
+        text: String(text).slice(0, 1200),
+      } as const;
+    }
+    const input = pending.userInputs[0];
+    if (input !== undefined) {
+      return {
+        kind: "input",
+        requestId: String(input.requestId),
+        questions: input.questions.slice(0, 4).map((question) => ({
+          id: String(question.id),
+          question: String(question.question).slice(0, 600),
+          options: question.options.slice(0, 8).map((option) => String(option.label)),
+          multiSelect: question.multiSelect === true,
+          allowCustom: question.allowCustomAnswer !== false,
+        })),
+      } as const;
+    }
+    return null;
+  };
+  const reconcileRequests = (
+    waiting: ReadonlyArray<{ environmentId: EnvironmentId; threadId: string }>,
+  ) => {
+    const wanted = new Set(
+      liveRequests
+        ? waiting.slice(0, MAX_WATCHED_REQUESTS).map((t) => `${t.environmentId}/${t.threadId}`)
+        : [],
+    );
+    for (const [key, stop] of requestWatch) {
+      if (wanted.has(key)) continue;
+      stop();
+      requestWatch.delete(key);
+      requests.delete(key);
+    }
+    for (const target of waiting) {
+      const key = `${target.environmentId}/${target.threadId}`;
+      if (!wanted.has(key) || requestWatch.has(key)) continue;
+      const stop = registry.subscribe(
+        environmentThreadDetails.quietThreadAtom({
+          environmentId: target.environmentId,
+          threadId: target.threadId as ThreadId,
+        }),
+        (detail) => {
+          const next = detail === null ? null : compactRequest(detail.projection);
+          const before = JSON.stringify(requests.get(key) ?? null);
+          if (next === null) requests.delete(key);
+          else requests.set(key, next);
+          if (JSON.stringify(next) !== before) collect(target.environmentId);
+        },
+        { immediate: true },
+      );
+      requestWatch.set(key, stop);
+    }
+  };
+
   const collect = (environmentId: EnvironmentId) => {
     const shell = registry.get(environmentShell.stateValueAtom(environmentId));
     if (shell.status !== "live" || Option.isNone(shell.snapshot)) {
@@ -222,6 +303,10 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       const agent = classifyAgent(thread.providerInstanceId, thread.modelSelection);
       const usage = usageOf(environmentId, thread.providerInstanceId);
       const project = projectTitles.get(`${environmentId}/${String(thread.projectId ?? "")}`);
+      const request =
+        status === "approval" || status === "input"
+          ? requests.get(`${environmentId}/${raw.id}`)
+          : undefined;
       items.push({
         environmentId,
         threadId: raw.id,
@@ -230,11 +315,21 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
         ...(project === undefined
           ? {}
           : { projectId: String(thread.projectId), projectTitle: project }),
+        ...(request === undefined ? {} : { request }),
         ...agent,
         ...(usage.length > 0 ? { usage } : {}),
       });
     }
     perEnvironment.set(environmentId, items);
+    reconcileRequests(
+      [...perEnvironment.values()]
+        .flat()
+        .filter((item) => item.status === "approval" || item.status === "input")
+        .map((item) => ({
+          environmentId: item.environmentId as EnvironmentId,
+          threadId: item.threadId,
+        })),
+    );
     schedule();
   };
 
@@ -275,6 +370,42 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
   const stopProjects = registry.subscribe(environmentProjects.projectsAtom, () => {
     for (const environmentId of watched.keys()) collect(environmentId);
   });
+  const stopLooks =
+    dock.onLooks?.((looks) => {
+      if (looks.liveRequests === liveRequests) return;
+      liveRequests = looks.liveRequests;
+      for (const environmentId of watched.keys()) collect(environmentId);
+    }) ?? (() => {});
+  // Answers given in the drop go through the same commands as the chat's own buttons.
+  const stopRespond = dock.onRespond((response) => {
+    const environmentId = response.environmentId as EnvironmentId;
+    const threadId = response.threadId as ThreadId;
+    if (response.decision !== undefined) {
+      void runAtomCommand(
+        registry,
+        threadEnvironment.respondToApproval,
+        {
+          environmentId,
+          input: {
+            threadId,
+            requestId: response.requestId as never,
+            decision: response.decision as ProviderApprovalDecision,
+          },
+        },
+        { label: "dock:respond-to-approval", reportFailure: true, reportDefect: true },
+      );
+    } else if (response.answers !== undefined) {
+      void runAtomCommand(
+        registry,
+        threadEnvironment.respondToUserInput,
+        {
+          environmentId,
+          input: { threadId, requestId: response.requestId as never, answers: response.answers },
+        },
+        { label: "dock:respond-to-user-input", reportFailure: true, reportDefect: true },
+      );
+    }
+  });
   const stopKept = dock.onKept((keys) => {
     kept = new Set(keys);
     for (const environmentId of watched.keys()) collect(environmentId);
@@ -289,6 +420,10 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
   return () => {
     stopEnvironments();
     stopProjects();
+    stopLooks();
+    stopRespond();
+    for (const stop of requestWatch.values()) stop();
+    requestWatch.clear();
     stopKept();
     stopOpen();
     for (const stop of watched.values()) stop();

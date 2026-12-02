@@ -184,3 +184,6 @@ export const DOCK_REMOVE_CHANNEL = "desktop:dock-remove";
 export const DOCK_SHAPE_CHANNEL = "desktop:dock-shape";
 export const NOTCH_SHAPE_CHANNEL = "desktop:notch-shape";
 export const DOCK_LOOKS_CHANNEL = "desktop:dock-looks";
+export const DOCK_RESPOND_CHANNEL = "desktop:dock-respond";
+export const NOTCH_RESPOND_CHANNEL = "desktop:notch-respond";
+export const NOTCH_FOCUS_CHANNEL = "desktop:notch-focus";

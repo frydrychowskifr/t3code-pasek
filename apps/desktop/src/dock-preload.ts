@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import {
   DOCK_ACTIVATE_CHANNEL,
+  NOTCH_FOCUS_CHANNEL,
+  NOTCH_RESPOND_CHANNEL,
   DOCK_ANCHORS_CHANNEL,
   DOCK_DRAG_CHANNEL,
   DOCK_HIT_CHANNEL,
@@ -55,6 +57,8 @@ contextBridge.exposeInMainWorld("t3Dock", {
 contextBridge.exposeInMainWorld("t3Notch", {
   onState: (listener: (state: unknown) => void) => listen(NOTCH_ITEMS_CHANNEL, listener),
   activate: (target: Target) => ipcRenderer.send(NOTCH_ACTIVATE_CHANNEL, target),
+  respond: (response: unknown) => ipcRenderer.send(NOTCH_RESPOND_CHANNEL, response),
+  focus: (on: boolean) => ipcRenderer.send(NOTCH_FOCUS_CHANNEL, on === true),
   resize: (size: Size) => ipcRenderer.send(NOTCH_RESIZE_CHANNEL, size),
   hit: (inside: boolean) => ipcRenderer.send(NOTCH_HIT_CHANNEL, inside),
   shape: (rects: Array<Rect>) => ipcRenderer.send(NOTCH_SHAPE_CHANNEL, rects),

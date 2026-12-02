@@ -38,6 +38,7 @@ import {
   DOCK_POINTER_OUT_CHANNEL,
   DOCK_PUBLISH_CHANNEL,
   DOCK_REMOVE_CHANNEL,
+  DOCK_RESPOND_CHANNEL,
   DOCK_RESIZE_CHANNEL,
   DOCK_SHAPE_CHANNEL,
   NOTCH_ACTIVATE_CHANNEL,
@@ -45,6 +46,8 @@ import {
   NOTCH_ITEMS_CHANNEL,
   NOTCH_POINTER_OUT_CHANNEL,
   NOTCH_SHAPE_CHANNEL,
+  NOTCH_FOCUS_CHANNEL,
+  NOTCH_RESPOND_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   AGENT_FACES,
@@ -69,6 +72,7 @@ const DockItem = Schema.Struct({
   agentName: Schema.String.check(Schema.isMaxLength(64)),
   projectId: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
   projectTitle: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  request: Schema.optional(Schema.Unknown),
   usage: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -141,6 +145,8 @@ interface DockSettings {
   /** Per conversation (`environmentId/threadId`) and per project (`environmentId/projectId`). */
   threadLooks: Record<string, OwnLook>;
   projectLooks: Record<string, OwnLook>;
+  /** Approvals and questions in the drop: "ac" only on mains power, or "always". */
+  liveRequests: "ac" | "always";
   /** Conversations on the strip, `environmentId/threadId`, oldest first. */
   kept: Array<string>;
 }
@@ -155,6 +161,7 @@ const DEFAULT_SETTINGS: DockSettings = {
   looks: { ...DEFAULT_AGENT_LOOKS },
   threadLooks: {},
   projectLooks: {},
+  liveRequests: "ac",
   themeMain: true,
   kept: [],
 };
@@ -188,6 +195,7 @@ const loadSettings = (): DockSettings => {
       looks: resolveAgentLooks(raw.looks),
       themeMain: raw.themeMain !== false,
       threadLooks: ownLooks(raw.threadLooks),
+      liveRequests: raw.liveRequests === "always" ? "always" : "ac",
       projectLooks: ownLooks(raw.projectLooks),
       kept: Array.isArray(raw.kept)
         ? raw.kept.filter((key): key is string => typeof key === "string").slice(-MAX_KEPT)
@@ -429,7 +437,14 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
         settings.threadLooks[key]?.color ?? settings.projectLooks[projectKey(item) ?? ""]?.color;
       if (own) threadColors[key] = own;
     }
-    const payload = { looks: settings.looks, themeMain: settings.themeMain, threadColors };
+    const liveRequests =
+      settings.liveRequests === "always" || !Electron.powerMonitor.isOnBatteryPower();
+    const payload = {
+      looks: settings.looks,
+      themeMain: settings.themeMain,
+      threadColors,
+      liveRequests,
+    };
     const targets = [publisherId === null ? null : Electron.webContents.fromId(publisherId)];
     if (alive(chat) && chatLoaded) targets.push(chat.webContents);
     for (const target of targets) target?.send(DOCK_LOOKS_CHANNEL, payload);
@@ -1116,6 +1131,22 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
         },
       },
       {
+        label: "Zgody i pytania w kropli",
+        submenu: [
+          { label: "Tylko na zasilaczu", value: "ac" as const },
+          { label: "Zawsze, także na baterii", value: "always" as const },
+        ].map((option) => ({
+          label: option.label,
+          type: "radio" as const,
+          checked: settings.liveRequests === option.value,
+          click: () => {
+            settings.liveRequests = option.value;
+            saveSettings();
+            sendLooks();
+          },
+        })),
+      },
+      {
         label: "Kolory agenta w głównym oknie",
         type: "checkbox",
         checked: settings.themeMain,
@@ -1221,7 +1252,10 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
     ]).popup({ window: dock });
   };
   const onDisplayChange = () => placeAll();
-  const onPowerChange = () => broadcast();
+  const onPowerChange = () => {
+    broadcast();
+    sendLooks();
+  };
 
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
@@ -1270,6 +1304,29 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
       [NOTCH_HIT_CHANNEL, onNotchHit],
       [DOCK_SHAPE_CHANNEL, onShape(() => dock)],
       [NOTCH_SHAPE_CHANNEL, onShape(() => notch)],
+      [
+        NOTCH_RESPOND_CHANNEL,
+        (event, value) => {
+          // Forwarded as is: the main window's preload checks every field before it acts.
+          if (
+            !fromNotch(event) ||
+            typeof value !== "object" ||
+            value === null ||
+            publisherId === null
+          )
+            return;
+          Electron.webContents.fromId(publisherId)?.send(DOCK_RESPOND_CHANNEL, value);
+        },
+      ],
+      [
+        NOTCH_FOCUS_CHANNEL,
+        (event, on) => {
+          // Typing an answer needs keyboard focus; the drop gives it back when done.
+          if (!fromNotch(event) || !alive(notch)) return;
+          notch.setFocusable(on === true);
+          if (on === true) notch.focus();
+        },
+      ],
       [DOCK_CHAT_CONTROL_CHANNEL, onChatControl],
       [
         DOCK_DRAG_CHANNEL,

@@ -1120,6 +1120,8 @@ export interface DesktopDockItem {
   /** The thread's project, for a per-project look and the new-chat menu. */
   readonly projectId?: string;
   readonly projectTitle?: string;
+  /** What the thread waits on, read only for threads waiting on the user (a few at a time). */
+  readonly request?: DesktopDockRequest;
   /** The provider's usage windows (5-hour, weekly), as a percentage still left. */
   readonly usage?: ReadonlyArray<{
     readonly kind: string;
@@ -1138,6 +1140,29 @@ export interface DesktopDockItem {
     | "limited"
     | "done"
     | "idle";
+}
+
+export type DesktopDockRequest =
+  | { readonly kind: "approval"; readonly requestId: string; readonly text: string }
+  | {
+      readonly kind: "input";
+      readonly requestId: string;
+      readonly questions: ReadonlyArray<{
+        readonly id: string;
+        readonly question: string;
+        readonly options: ReadonlyArray<string>;
+        readonly multiSelect: boolean;
+        readonly allowCustom: boolean;
+      }>;
+    };
+
+/** An answer given from the dock's drop. */
+export interface DesktopDockResponse {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly requestId: string;
+  readonly decision?: "accept" | "acceptForSession" | "decline";
+  readonly answers?: Record<string, string | ReadonlyArray<string>>;
 }
 
 export interface DesktopDockProject {
@@ -1185,6 +1210,8 @@ export interface DesktopBridge {
     onOpenThread: (
       listener: (target: { environmentId: string; threadId: string }) => void,
     ) => () => void;
+    /** Answers given in the drop, to send to the thread. */
+    onRespond: (listener: (response: DesktopDockResponse) => void) => () => void;
     /** A new chat: in a project and with an agent, or `null` for one without a project. */
     onOpenNew: (listener: (target: DesktopDockNewChat | null) => void) => () => void;
     /** True in the dock's chat window: a compact copy of the app without the sidebar. */
@@ -1201,6 +1228,8 @@ export interface DesktopBridge {
         /** Per conversation (`environmentId/threadId`), set on the strip; wins over `colors`. */
         threadColors: Record<string, string>;
         themeMain: boolean;
+        /** Whether to read what waiting threads ask (approvals, questions) for the drop. */
+        liveRequests: boolean;
       }) => void,
     ) => () => void;
     /** Which agent the chat window talks to, so it can wear that agent's colours. */

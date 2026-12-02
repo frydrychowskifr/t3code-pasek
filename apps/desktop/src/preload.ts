@@ -149,6 +149,40 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_OPEN_THREAD_CHANNEL, handler);
     },
+    onRespond: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        if (typeof value !== "object" || value === null) return;
+        const v = value as Record<string, unknown>;
+        if (
+          typeof v.environmentId !== "string" ||
+          typeof v.threadId !== "string" ||
+          typeof v.requestId !== "string"
+        )
+          return;
+        const decision =
+          v.decision === "accept" || v.decision === "acceptForSession" || v.decision === "decline"
+            ? v.decision
+            : undefined;
+        const answers: Record<string, string | ReadonlyArray<string>> = {};
+        if (typeof v.answers === "object" && v.answers !== null) {
+          for (const [id, answer] of Object.entries(v.answers as Record<string, unknown>)) {
+            if (typeof answer === "string") answers[id] = answer.slice(0, 5000);
+            else if (Array.isArray(answer))
+              answers[id] = answer.filter((a): a is string => typeof a === "string").slice(0, 20);
+          }
+        }
+        if (decision === undefined && Object.keys(answers).length === 0) return;
+        listener({
+          environmentId: v.environmentId,
+          threadId: v.threadId,
+          requestId: v.requestId,
+          ...(decision ? { decision } : {}),
+          ...(Object.keys(answers).length ? { answers } : {}),
+        });
+      };
+      ipcRenderer.on(IpcChannels.DOCK_RESPOND_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DOCK_RESPOND_CHANNEL, handler);
+    },
     onOpenNew: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
         const t = (typeof target === "object" && target !== null ? target : {}) as Record<
@@ -198,7 +232,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
             if (isColor(color)) perThread[key] = color;
           }
         }
-        listener({ colors, threadColors: perThread, themeMain: themeMain !== false });
+        const live = (payload as { liveRequests?: unknown }).liveRequests === true;
+        listener({
+          colors,
+          threadColors: perThread,
+          themeMain: themeMain !== false,
+          liveRequests: live,
+        });
       };
       ipcRenderer.on(IpcChannels.DOCK_LOOKS_CHANNEL, handler);
       return () => ipcRenderer.removeListener(IpcChannels.DOCK_LOOKS_CHANNEL, handler);

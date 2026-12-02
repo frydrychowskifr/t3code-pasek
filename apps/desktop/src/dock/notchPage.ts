@@ -40,6 +40,19 @@ const html = String.raw`<!doctype html>
       .lhead { display: flex; justify-content: space-between; align-items: center; height: 22px; padding: 0 6px; color: #8d8d96; font-size: 11px; letter-spacing: .04em; }
       .lhead button { border: 0; background: none; color: #c9c9cf; font-size: 16px; cursor: pointer; padding: 0 4px; }
       .lhead button:hover { color: #fff; }
+      .req { margin: -2px 6px 8px 37px; padding: 8px 10px; border-radius: 10px; background: #17171a; font-size: 12px; }
+      .req pre { margin: 0 0 8px; max-height: 72px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+                 font: 11px/1.4 ui-monospace, Consolas, monospace; color: #e6e6e8; }
+      .req .q { margin-bottom: 6px; color: #f2f2f3; }
+      .req .row, .req .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+      .req .opts label { display: flex; align-items: center; gap: 4px; color: #c9c9cf; }
+      .req button { font: inherit; font-size: 12px; padding: 4px 9px; border-radius: 6px; border: 1px solid #3a3a41;
+                    background: transparent; color: #e6e6e8; cursor: pointer; }
+      .req button:hover { border-color: #8a8a92; }
+      .req button.main { background: #f2f2f3; color: #111113; border-color: #f2f2f3; }
+      .req input[type=text] { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 5px 8px; font: inherit;
+                              border-radius: 6px; border: 1px solid #3a3a41; background: #26262b; color: #fff; }
+      .req .sent { color: #3fb97a; }
       .limits { border-top: 1px solid #2a2a30; margin-top: 4px; padding: 6px 6px 0; }
       .limits div { display: flex; gap: 10px; align-items: baseline; height: 22px; font-size: 12px; color: #c9c9cf; }
       .limits b { color: #f2f2f3; font-weight: 600; min-width: 60px; }
@@ -121,6 +134,106 @@ const html = String.raw`<!doctype html>
         return line;
       };
 
+      /** Approve, or answer a single question, without opening the conversation. */
+      const requestBlock = (item) => {
+        const request = item.request;
+        if (!request || typeof request !== "object") return null;
+        const block = document.createElement("div");
+        block.className = "req";
+        const target = { environmentId: item.environmentId, threadId: item.threadId, requestId: String(request.requestId) };
+        const sent = (text) => {
+          block.replaceChildren();
+          const note = document.createElement("div");
+          note.className = "sent";
+          note.textContent = text;
+          block.append(note);
+          window.t3Notch.focus(false);
+        };
+        const button = (label, onClick, main) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = label;
+          if (main) b.className = "main";
+          b.addEventListener("click", (event) => {
+            event.stopPropagation();
+            onClick();
+          });
+          return b;
+        };
+        const row = document.createElement("div");
+        row.className = "row";
+        if (request.kind === "approval") {
+          const text = document.createElement("pre");
+          text.textContent = String(request.text || "");
+          block.append(text);
+          const decide = (decision, label) => () => {
+            window.t3Notch.respond({ ...target, decision });
+            sent(label);
+          };
+          row.append(
+            button("Zezwól", decide("accept", "Zezwolono."), true),
+            button("W tej sesji", decide("acceptForSession", "Zezwolono do końca sesji.")),
+            button("Odmów", decide("decline", "Odmówiono.")),
+          );
+          block.append(row);
+          return block;
+        }
+        const questions = Array.isArray(request.questions) ? request.questions : [];
+        if (questions.length !== 1) {
+          row.append(button("Otwórz, żeby odpowiedzieć", () => window.t3Notch.activate(target), true));
+          block.append(row);
+          return block;
+        }
+        const q = questions[0];
+        const text = document.createElement("div");
+        text.className = "q";
+        text.textContent = String(q.question || "");
+        block.append(text);
+        const answer = (value) => {
+          window.t3Notch.respond({ ...target, answers: { [q.id]: value } });
+          sent("Wysłano odpowiedź.");
+        };
+        const options = Array.isArray(q.options) ? q.options : [];
+        if (q.multiSelect) {
+          const picks = document.createElement("div");
+          picks.className = "opts";
+          for (const label of options) {
+            const l = document.createElement("label");
+            const c = document.createElement("input");
+            c.type = "checkbox";
+            c.value = label;
+            l.append(c, " " + label);
+            l.addEventListener("click", (event) => event.stopPropagation());
+            picks.append(l);
+          }
+          block.append(picks);
+          row.append(button("Wyślij", () => {
+            const chosen = [...picks.querySelectorAll("input:checked")].map((c) => c.value);
+            if (chosen.length) answer(chosen);
+          }, true));
+        } else {
+          const opts = document.createElement("div");
+          opts.className = "opts";
+          for (const label of options) opts.append(button(label, () => answer(label)));
+          block.append(opts);
+        }
+        if (q.allowCustom || options.length === 0) {
+          const field = document.createElement("input");
+          field.type = "text";
+          field.placeholder = "Twoja odpowiedź";
+          field.addEventListener("click", (event) => event.stopPropagation());
+          field.addEventListener("focus", () => window.t3Notch.focus(true));
+          field.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && field.value.trim()) answer(field.value.trim());
+            if (event.key === "Escape") window.t3Notch.focus(false);
+          });
+          block.append(field);
+          if (!q.multiSelect) row.append(button("Wyślij", () => field.value.trim() && answer(field.value.trim()), true));
+        }
+        if (row.childElementCount) block.append(row);
+        return block;
+      };
+
       /** The one thing worth saying: needs-you, then errors, then work, then a fresh finish. */
       const headline = () => {
         const pick = (statuses) => items.find((item) => statuses.includes(item.status));
@@ -199,7 +312,11 @@ const html = String.raw`<!doctype html>
             header.append(close);
           }
           list.append(header);
-          for (const item of items) list.append(lineFor(item, true, null));
+          for (const item of items) {
+            list.append(lineFor(item, true, null));
+            const block = requestBlock(item);
+            if (block) list.append(block);
+          }
           // Usage left per provider, from the windows the conversations report.
           const limits = new Map();
           for (const item of items) {
@@ -224,9 +341,10 @@ const html = String.raw`<!doctype html>
             }
             list.append(section);
           }
+          list.style.width = "348px";
           content.append(list);
           width = 380;
-          height = 12 + 26 + items.length * 40 + (limits.size ? 10 + limits.size * 22 : 0);
+          height = Math.max(12 + 26 + items.length * 40 + (limits.size ? 10 + limits.size * 22 : 0), list.offsetHeight + 16);
         }
         content.style.opacity = "0";
         requestAnimationFrame(() => {
