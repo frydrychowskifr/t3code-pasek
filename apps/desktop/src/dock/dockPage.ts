@@ -218,9 +218,10 @@ const html = String.raw`<!doctype html>
           place(slot, slotY);
           anchors[keyOf(item)] = slotY + 18;
           slotRects.push({ item, top: slotY - 8, bottom: slotY + 44, y: slotY });
-          slot.addEventListener("click", () =>
-            window.t3Dock.activate({ environmentId: item.environmentId, threadId: item.threadId }),
-          );
+          slot.addEventListener("click", () => {
+            showLabel(null);
+            window.t3Dock.activate({ environmentId: item.environmentId, threadId: item.threadId });
+          });
           slot.addEventListener("contextmenu", (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -233,7 +234,10 @@ const html = String.raw`<!doctype html>
         plus.className = "plus";
         plus.textContent = "+";
         plus.title = "Nowa rozmowa";
-        plus.addEventListener("click", () => window.t3Dock.newThread());
+        plus.addEventListener("click", () => {
+          showLabel(null);
+          window.t3Dock.newThread();
+        });
         place(plus, y + 6);
         anchors["new"] = y + 6 + 18;
         itemsEl.append(plus);
@@ -265,7 +269,10 @@ const html = String.raw`<!doctype html>
         const inside = isInside(x, y);
         setHit(inside);
         const overStrip = inside && x >= W() - L.body - 10;
-        const slot = overStrip ? slotRects.find((rect) => y >= rect.top && y < rect.bottom) : null;
+        const slot =
+          overStrip && !state.chat
+            ? slotRects.find((rect) => y >= rect.top && y < rect.bottom)
+            : null;
         const key = slot ? keyOf(slot.item) : null;
         if (key !== hovered) showLabel(slot ? slot.item : null, slot ? slot.y : 0);
       };
@@ -293,6 +300,7 @@ const html = String.raw`<!doctype html>
       window.t3Dock.onState((next) => {
         const countChanged = next.items.length !== state.items.length;
         state = next;
+        if (state.chat) showLabel(null);
         Liquid.setMotion(next.motion !== false);
         Liquid.spring("height", bodyHeight(), 0.14, 0.7);
         buildItems();
