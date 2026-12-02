@@ -64,12 +64,22 @@ jobs:
 
       - name: Pick the release version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(git rev-parse HEAD)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          if git tag --points-at HEAD | grep -qE -- '-pasek\.[0-9]+$'; then
-            echo "This commit is already released."
-            echo "release=false" >> "$GITHUB_OUTPUT"
+          # A tag whose publish failed is reused, so a rerun finishes that release.
+          tagged=$(git tag --points-at HEAD | grep -E -- '-pasek\.[0-9]+$' | sort -V | tail -1 || true)
+          if [[ -n "$tagged" ]]; then
+            if gh release view "$tagged" > /dev/null 2>&1; then
+              echo "This commit is already released as $tagged."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Finishing $tagged"
+              echo "version=${tagged#v}" >> "$GITHUB_OUTPUT"
+              echo "release=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           base=$(git tag -l 'v*' --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
@@ -188,27 +198,29 @@ jobs:
       # Pushed with the deploy key: the job token may not create refs to commits that change workflows.
       - name: Tag the release
         run: |
-          git tag "v${{ needs.sync.outputs.version }}" "${{ needs.sync.outputs.sha }}"
-          git push origin "v${{ needs.sync.outputs.version }}"
+          tag="v${{ needs.sync.outputs.version }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then exit 0; fi
+          git tag "$tag" "${{ needs.sync.outputs.sha }}"
+          git push origin "$tag"
 
       - name: Download installers
         uses: actions/download-artifact@v4
         with:
-          path: assets
+          path: release-assets
           merge-multiple: true
 
       - name: Merge update manifests
         run: |
           node scripts/merge-update-manifests.ts --platform win \
-            assets/latest-win-x64.yml assets/latest-win-arm64.yml assets/latest.yml
-          rm assets/latest-win-x64.yml assets/latest-win-arm64.yml
+            release-assets/latest-win-x64.yml release-assets/latest-win-arm64.yml release-assets/latest.yml
+          rm release-assets/latest-win-x64.yml release-assets/latest-win-arm64.yml
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${{ needs.sync.outputs.version }}"
-          gh release create "v$version" assets/* \
+          gh release create "v$version" release-assets/* \
             --verify-tag \
             --title "T3 Code z paskiem $version" \
             --notes "Instalator: T3-Code-$version-x64.exe (Intel/AMD) albo T3-Code-$version-arm64.exe (Surface, Snapdragon)."
