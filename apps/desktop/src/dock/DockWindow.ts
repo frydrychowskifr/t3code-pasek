@@ -297,6 +297,8 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const edgeWidget = makeEdgeWidget("t3-dock");
   let neighbours = edgeWidget.others();
   const EDGE_GAP = 12;
+  // While the user drags the dock it follows the cursor freely; the shared edge applies after the drop.
+  let draggingDock = false;
   const edgeKey = (list: typeof neighbours) =>
     JSON.stringify(
       list.map((other) => [
@@ -333,23 +335,41 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   };
 
   const dockWidth = () => DOCK_LAYOUT.windowWidth * scale();
-  const dockTop = () => {
+  const baseTop = () => {
     const area = workArea();
     const margin = (DOCK_LAYOUT.pad - 8) * scale();
     const centred = area.y + (area.height - dockHeight) / 2 + settings.offsetY;
-    const top = Math.max(
-      area.y - margin,
-      Math.min(area.y + area.height - dockHeight + margin, centred),
-    );
-    // Stay above widgets anchored to the bottom of the same edge, with a small gap.
+    return Math.max(area.y - margin, Math.min(area.y + area.height - dockHeight + margin, centred));
+  };
+  const dockTop = () => {
+    const top = baseTop();
+    if (draggingDock) return top;
+    // Shared edge: move out of the way of other widgets on the right edge, above them when there is
+    // room and below them otherwise, keeping a small gap.
+    const area = workArea();
+    const margin = (DOCK_LAYOUT.pad - 8) * scale();
+    const gap = EDGE_GAP * scale();
     const display = Electron.screen.getPrimaryDisplay().bounds;
-    const below = neighbours.filter(
-      (other) =>
-        other.edge === "right" && other.anchor === "bottom" && sameDisplay(other.display, display),
-    );
-    if (below.length === 0) return top;
-    const limit = Math.min(...below.map((other) => other.top)) - EDGE_GAP * scale() + margin;
-    return top + dockHeight > limit ? Math.max(area.y - margin, limit - dockHeight) : top;
+    const others = neighbours
+      .filter((other) => other.edge === "right" && sameDisplay(other.display, display))
+      .toSorted((a, b) => a.top - b.top);
+    const overlaps = (y: number) =>
+      others.find(
+        (other) => y + margin < other.bottom + gap && y + dockHeight - margin > other.top - gap,
+      );
+    let y = top;
+    for (let step = 0; step < others.length + 1; step++) {
+      const hit = overlaps(y);
+      if (hit === undefined) return y;
+      const above = hit.top - gap - dockHeight + margin;
+      const below = hit.bottom + gap - margin;
+      y =
+        above >= area.y - margin &&
+        (top <= hit.top || below + dockHeight - margin > area.y + area.height)
+          ? above
+          : below;
+    }
+    return Math.max(area.y - margin, Math.min(area.y + area.height - dockHeight + margin, y));
   };
   const chatBounds = () => {
     const area = workArea();
@@ -927,13 +947,17 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
     if (drag === null) return;
     clearInterval(drag.timer);
     drag = null;
+    draggingDock = false;
     const area = workArea();
-    settings.offsetY = Math.round(dockTop() - (area.y + (area.height - dockHeight) / 2));
+    settings.offsetY = Math.round(baseTop() - (area.y + (area.height - dockHeight) / 2));
     saveSettings();
+    placeDock();
+    placeChat();
   }
   const startDrag = () => {
     if (drag !== null) return;
     if (alive(dock)) dock.setIgnoreMouseEvents(false);
+    draggingDock = true;
     const startOffset = settings.offsetY;
     drag = {
       ...follow((_dx, dy) => {
