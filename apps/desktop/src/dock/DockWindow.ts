@@ -18,6 +18,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import { makeEdgeWidget, sameDisplay } from "./edgeWidgets.ts";
 import {
   DOCK_ACTIVATE_CHANNEL,
   DOCK_ANCHORS_CHANNEL,
@@ -292,6 +293,21 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const alive = (window: Electron.BrowserWindow | null): window is Electron.BrowserWindow =>
     window !== null && !window.isDestroyed();
   const workArea = () => Electron.screen.getPrimaryDisplay().workArea;
+  // Shared screen edge: other apps' widgets on the right edge (the Kontroler widget sits at the bottom).
+  const edgeWidget = makeEdgeWidget("t3-dock");
+  let neighbours = edgeWidget.others();
+  const EDGE_GAP = 12;
+  const edgeKey = (list: typeof neighbours) =>
+    JSON.stringify(
+      list.map((other) => [
+        other.id,
+        other.edge,
+        other.anchor,
+        other.top,
+        other.bottom,
+        other.display,
+      ]),
+    );
   const scale = () => settings.scale;
   const motion = () =>
     settings.motion === "always" ||
@@ -321,7 +337,19 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
     const area = workArea();
     const margin = (DOCK_LAYOUT.pad - 8) * scale();
     const centred = area.y + (area.height - dockHeight) / 2 + settings.offsetY;
-    return Math.max(area.y - margin, Math.min(area.y + area.height - dockHeight + margin, centred));
+    const top = Math.max(
+      area.y - margin,
+      Math.min(area.y + area.height - dockHeight + margin, centred),
+    );
+    // Stay above widgets anchored to the bottom of the same edge, with a small gap.
+    const display = Electron.screen.getPrimaryDisplay().bounds;
+    const below = neighbours.filter(
+      (other) =>
+        other.edge === "right" && other.anchor === "bottom" && sameDisplay(other.display, display),
+    );
+    if (below.length === 0) return top;
+    const limit = Math.min(...below.map((other) => other.top)) - EDGE_GAP * scale() + margin;
+    return top + dockHeight > limit ? Math.max(area.y - margin, limit - dockHeight) : top;
   };
   const chatBounds = () => {
     const area = workArea();
@@ -337,11 +365,21 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   const placeDock = () => {
     if (!alive(dock)) return;
     const area = workArea();
+    const top = dockTop();
     moveWindow(dock, {
       x: area.x + area.width - dockWidth(),
-      y: dockTop(),
+      y: top,
       width: dockWidth(),
       height: dockHeight,
+    });
+    const margin = (DOCK_LAYOUT.pad - 8) * scale();
+    edgeWidget.publish({
+      edge: "right",
+      display: Electron.screen.getPrimaryDisplay().bounds,
+      top: Math.round(top + margin),
+      bottom: Math.round(top + dockHeight - margin),
+      width: Math.round(dockWidth()),
+      anchor: "top",
     });
   };
   const placeNotch = () => {
@@ -852,6 +890,7 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
     stopDrag();
     stopResize();
     for (const window of [dock, notch, chat]) if (alive(window)) window.destroy();
+    edgeWidget.release();
     dock = null;
     notch = null;
     chat = null;
@@ -1342,6 +1381,13 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
     ];
   for (const [channel, listener] of listeners) Electron.ipcMain.on(channel, listener);
   Electron.screen.on("display-metrics-changed", onDisplayChange);
+  // @effect-diagnostics-next-line globalTimers:off - cheap poll of the shared edge folder.
+  const edgePoll = setInterval(() => {
+    const next = edgeWidget.others();
+    if (edgeKey(next) === edgeKey(neighbours)) return;
+    neighbours = next;
+    placeAll();
+  }, 2000);
   Electron.screen.on("display-added", onDisplayChange);
   Electron.screen.on("display-removed", onDisplayChange);
   Electron.powerMonitor.on("on-battery", onPowerChange);
@@ -1352,6 +1398,7 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
       for (const [channel, listener] of listeners)
         Electron.ipcMain.removeListener(channel, listener);
       Electron.screen.removeListener("display-metrics-changed", onDisplayChange);
+      clearInterval(edgePoll);
       Electron.screen.removeListener("display-added", onDisplayChange);
       Electron.screen.removeListener("display-removed", onDisplayChange);
       Electron.powerMonitor.removeListener("on-battery", onPowerChange);
