@@ -3,11 +3,10 @@
  * occupies (screen DIP, refreshed every 30 s, removed on exit; readers trust 90 s of live pids).
  * "top" widgets (this dock) stay above "bottom" ones (the Kontroler desktop widget).
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - small synchronous files shared with other apps.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- small synchronous files shared with other apps.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - locates the per-user AppData folder.
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - joins the shared folder path.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- joins the shared folder path.
 import * as NodePath from "node:path";
 
 interface EdgeRect {
@@ -74,7 +73,7 @@ export const makeEdgeWidget = (id: string) => {
     try {
       NodeFS.mkdirSync(directory(), { recursive: true });
       const temp = `${file()}.${process.pid}.tmp`;
-      // @effect-diagnostics-next-line globalDate:off - freshness stamp read by other apps.
+      // oxlint-disable-next-line effecttsgo/global-date -- freshness stamp read by other apps.
       const updated = Date.now();
       NodeFS.writeFileSync(temp, JSON.stringify({ ...span, id, pid: process.pid, updated }));
       NodeFS.renameSync(temp, file());
@@ -90,7 +89,7 @@ export const makeEdgeWidget = (id: string) => {
         write(span);
       }
       if (refresh === null) {
-        // @effect-diagnostics-next-line globalTimers:off - keeps the shared note fresh for other apps.
+        // oxlint-disable-next-line effecttsgo/global-timers -- keeps the shared note fresh for other apps.
         refresh = setInterval(() => {
           if (published !== null) write(published);
         }, REFRESH_MS);
@@ -117,7 +116,7 @@ export const makeEdgeWidget = (id: string) => {
       } catch {
         return [];
       }
-      // @effect-diagnostics-next-line globalDate:off - compares with the stamps other apps wrote.
+      // oxlint-disable-next-line effecttsgo/global-date -- compares with the stamps other apps wrote.
       const now = Date.now();
       return names.flatMap((name) => {
         try {

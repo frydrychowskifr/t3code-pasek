@@ -1,7 +1,7 @@
 /** Desktop dock (local addition): a conversation wears its agent's colour from the dock strip. */
 import type { AnyRouter } from "@tanstack/react-router";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { agentOfThread } from "./components/DockPublisher";
 import { environmentShell } from "./state/shell";

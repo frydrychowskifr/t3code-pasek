@@ -19,7 +19,7 @@ export function MiniChatControls() {
       {/* A transparent window cannot be resized from its edges on Windows: this corner can. */}
       <div
         role="separator"
-        aria-label={gt("Resize chat window")}
+        aria-label={gt`Resize chat window`}
         className="fixed bottom-0 left-0 z-[61] size-5 cursor-nesw-resize [-webkit-app-region:no-drag]"
         onPointerDown={(event) => {
           if (event.button !== 0) return;
@@ -37,7 +37,7 @@ export function MiniChatControls() {
         <button
           type="button"
           className={button}
-          aria-label={pinned ? gt("Unpin chat window") : gt("Pin chat window")}
+          aria-label={pinned ? gt`Unpin chat window` : gt`Pin chat window`}
           aria-pressed={pinned}
           onClick={() => dock.miniChatControl(pinned ? "unpin" : "pin")}
         >
@@ -46,7 +46,7 @@ export function MiniChatControls() {
         <button
           type="button"
           className={button}
-          aria-label={gt("Open in the main window")}
+          aria-label={gt`Open in the main window`}
           onClick={() => dock.miniChatControl("open-main")}
         >
           <SquareArrowOutUpRightIcon className="size-4" />
@@ -54,7 +54,7 @@ export function MiniChatControls() {
         <button
           type="button"
           className={button}
-          aria-label={gt("Close chat window")}
+          aria-label={gt`Close chat window`}
           onClick={() => dock.miniChatControl("close")}
         >
           <XIcon className="size-4" />

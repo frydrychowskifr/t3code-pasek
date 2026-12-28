@@ -140,7 +140,7 @@ jobs:
       - name: Allow the compile cache in the payload
         shell: bash
         run: |
-          sed -i 's/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80;/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;/' scripts/build-desktop-artifact.ts
+          sed -i -E 's/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = [0-9]+;/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;/' scripts/build-desktop-artifact.ts
           grep -q 'WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;' scripts/build-desktop-artifact.ts
 
       - name: Build installer

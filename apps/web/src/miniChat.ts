@@ -1,12 +1,8 @@
 /** Desktop dock (local addition): the dock's chat window runs this app in a compact mode. */
 import type { AnyRouter } from "@tanstack/react-router";
-import type {
-  DesktopDockNewChat,
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopDockNewChat } from "@t3tools/contracts/ipc";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 import { useComposerDraftStore } from "./composerDraftStore";
 

@@ -10,15 +10,15 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  DesktopDockItem,
-  DesktopDockRequest,
-  EnvironmentId,
-  ProviderApprovalDecision,
-  ThreadId,
-} from "@t3tools/contracts";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopDockItem, DesktopDockRequest } from "@t3tools/contracts/ipc";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { environmentPresentations, environmentSummaries } from "../state/presentation";
 import { environmentProjects } from "../state/projects";
@@ -28,7 +28,6 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../state/threads";
-import { hasUnseenCompletion, resolveSidebarThreadStatus } from "./Sidebar.logic";
 
 /** Statuses that keep a thread on the dock; everything else is quiet and stays off it. */
 const SHOWN = new Set<DesktopDockItem["status"]>([
@@ -288,7 +287,9 @@ export function startDockPublisher(registry: AtomRegistry.AtomRegistry, router: 
       if (hidden.has(threadKey({ environmentId, threadId: raw.id }))) continue;
       const thread = presentThreadShell(environmentId, raw, subagentRequests.get(raw.id) ?? null);
       let status: DesktopDockItem["status"] | null = null;
-      const resolved = resolveSidebarThreadStatus(thread);
+      const listed = resolveThreadListStatus(thread);
+      // Work only the user can finish asks no question, so the drop has nothing to answer.
+      const resolved = listed === "action" ? "request" : listed;
       if (resolved === "ready") {
         if (thread.latestRun?.status === "failed") status = "failed";
         else if (hasUnseenCompletion(thread)) status = "done";

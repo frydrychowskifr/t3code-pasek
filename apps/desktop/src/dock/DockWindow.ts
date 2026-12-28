@@ -4,9 +4,9 @@
  * of the strip. The main renderer publishes thread statuses; this module owns the windows,
  * the conversations kept on the strip, and the user's dock settings.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - dock settings load synchronously before the windows open.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- dock settings load synchronously before the windows open.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - joins the settings path with Electron's userData.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- joins the settings path with Electron's userData.
 import * as NodePath from "node:path";
 
 import * as Electron from "electron";
@@ -262,7 +262,7 @@ export const installDock = Effect.fn("desktop.dock.install")(function* () {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   const saveSettings = () => {
     if (saveTimer !== null) clearTimeout(saveTimer);
-    // @effect-diagnostics-next-line globalTimers:off - debounces writes from Electron event callbacks.
+    // oxlint-disable-next-line effecttsgo/global-timers -- debounces writes from Electron event callbacks.
     saveTimer = setTimeout(() => {
       saveTimer = null;
       NodeFS.promises
@@ -922,15 +922,15 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
   type Follow = { timer: ReturnType<typeof setInterval>; startX: number; startY: number };
   const follow = (onMove: (dx: number, dy: number) => void, onEnd: () => void): Follow => {
     const start = Electron.screen.getCursorScreenPoint();
-    // @effect-diagnostics-next-line globalDate:off - wall-clock guard for a gesture driven by Electron callbacks.
+    // oxlint-disable-next-line effecttsgo/global-date -- wall-clock guard for a gesture driven by Electron callbacks.
     const startedAt = Date.now();
     const gesture: Follow = {
       startX: start.x,
       startY: start.y,
-      // @effect-diagnostics-next-line globalTimers:off - follows the cursor while the button is held.
+      // oxlint-disable-next-line effecttsgo/global-timers -- follows the cursor while the button is held.
       timer: setInterval(() => {
         // A lost pointer-up must not leave the gesture running.
-        // @effect-diagnostics-next-line globalDate:off - same guard as above.
+        // oxlint-disable-next-line effecttsgo/global-date -- same guard as above.
         if (Date.now() - startedAt > 30_000) {
           onEnd();
           return;
@@ -1100,7 +1100,7 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
    * cannot see it go. While a page holds the pointer, poll the cursor and tell it when it left.
    */
   const watchPointer = (window: Electron.BrowserWindow, channel: string) => {
-    // @effect-diagnostics-next-line globalTimers:off - cheap cursor poll only while hovered.
+    // oxlint-disable-next-line effecttsgo/global-timers -- cheap cursor poll only while hovered.
     const timer = setInterval(() => {
       if (window.isDestroyed()) {
         clearInterval(timer);
@@ -1405,7 +1405,7 @@ document.addEventListener('keydown',(e)=>{if(e.key==='Enter'){location.hash='ok:
     ];
   for (const [channel, listener] of listeners) Electron.ipcMain.on(channel, listener);
   Electron.screen.on("display-metrics-changed", onDisplayChange);
-  // @effect-diagnostics-next-line globalTimers:off - cheap poll of the shared edge folder.
+  // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- cheap poll of the shared edge folder.
   const edgePoll = setInterval(() => {
     const next = edgeWidget.others();
     if (edgeKey(next) === edgeKey(neighbours)) return;
