@@ -136,12 +136,12 @@ jobs:
         shell: bash
         run: node scripts/update-release-package-versions.ts "${{ needs.sync.outputs.version }}"
 
-      # T3 builds Windows on Linux, where the V8 compile cache is skipped; a native build adds ~40 files.
+      # T3 builds Windows on Linux, where the V8 compile cache is skipped; a native build adds ~300 files.
       - name: Allow the compile cache in the payload
         shell: bash
         run: |
-          sed -i -E 's/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = [0-9]+;/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;/' scripts/build-desktop-artifact.ts
-          grep -q 'WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;' scripts/build-desktop-artifact.ts
+          sed -i -E 's/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = [0-9]+;/WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 600;/' scripts/build-desktop-artifact.ts
+          grep -q 'WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 600;' scripts/build-desktop-artifact.ts
 
       - name: Build installer
         shell: bash
