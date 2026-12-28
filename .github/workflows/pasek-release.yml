@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: "17 4 * * *"
   push:
-    branches: [pasek]
+    branches: [pasek-0.1.13]
   workflow_dispatch:
 
 concurrency:
@@ -30,7 +30,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: pasek
+          ref: pasek-0.1.13
           fetch-depth: 0
           ssh-key: ${{ secrets.PASEK_DEPLOY_KEY }}
 
@@ -43,24 +43,11 @@ jobs:
             --jq '.workflows[] | select(.state == "active") | select(.path != ".github/workflows/pasek-release.yml") | .id' |
             while read -r id; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"; done
 
-      - name: Merge the newest stable upstream release
+      # This branch stays on T3 Code 0.1.13; only its own fixes are released.
+      - name: Fetch upstream version tags
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/pingdotgg/t3code.git
-          git fetch --quiet --no-tags upstream 'refs/tags/v*:refs/tags/v*'
-          latest=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          echo "Newest stable upstream release: $latest"
-          if git merge-base --is-ancestor "$latest" HEAD; then
-            echo "Already contains $latest."
-            exit 0
-          fi
-          if ! git merge --no-edit -m "Merge T3 Code $latest" "$latest"; then
-            git merge --abort
-            echo "::error::T3 Code $latest conflicts with the pasek changes. Merge it by hand."
-            exit 1
-          fi
-          git push origin HEAD:pasek
+          git fetch --quiet --no-tags upstream 'refs/tags/v0.1.13:refs/tags/v0.1.13'
 
       - name: Pick the release version
         id: version
